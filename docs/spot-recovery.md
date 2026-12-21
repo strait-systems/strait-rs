@@ -25,9 +25,9 @@ exposes sticky request intent and accepts an owned `Seed`; stale tickets are ign
 before parsing. The eventual scheduler must bind this instrument and ticket to its
 unique wire request ID. The decoder checks that expected wire ID against the response;
 the snapshot itself contains no symbol. Local tickets do not replace wire correlation.
-The persistent snapshot session now supplies network
+The [persistent snapshot session](spot-snapshot-session.md) now supplies network
 acquisition plus a shared reserved connection/weight budget and a fail-closed 429/418
-latch. A single-attempt product bootstrap now coordinates
+latch. A [single-attempt product bootstrap](spot-bootstrap.md) now coordinates
 raw-stream startup and joined shutdown. IP-wide management, cooldown recovery,
 the Spot supervisor now supplies bounded jitter/rebuild after
 joined teardown. Fine-grained instrument recovery and automatic cooldown resume remain pending.

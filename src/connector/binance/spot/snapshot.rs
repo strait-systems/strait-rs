@@ -88,6 +88,52 @@ pub struct SnapshotResponse<'a> {
     pub result: SnapshotResult<'a>,
 }
 
+/// API schema 3:5 ServerShutdownEvent (template 610, block 8). This event has
+/// no request ID and may arrive while no request is pending. Timestamp is UTC µs
+/// on the wire and is never used as a local monotonic deadline/freshness signal.
+pub(crate) fn shutdown_event(input: &[u8]) -> Result<bool, DecodeError> {
+    if input.get(2..4) != Some(610_u16.to_le_bytes().as_slice()) {
+        return Ok(false);
+    }
+    let mut cursor = LayoutCursor::new(input);
+    cursor.header(SBE_SCHEMA_ID, SBE_SCHEMA_VERSION, 610, 8)?;
+    let timestamp = i64::from_le_bytes(
+        cursor
+            .bytes(8)?
+            .try_into()
+            .map_err(|_| DecodeError::Truncated)?,
+    );
+    if timestamp < 0 {
+        return Err(DecodeError::InvalidField);
+    }
+    cursor.finish()?;
+    Ok(true)
+}
+
+/// Envelope-only validation for transport correlation and fail-closed IP rate-limit
+/// handling. The owning writer still validates the complete result and levels.
+pub(crate) fn response_status(
+    input: &[u8],
+    expected_id: &str,
+    limits: DecodeLimits,
+) -> Result<u16, DecodeError> {
+    limits.check_message(input)?;
+    validate_wrapper(input, limits)?;
+    let message = wrapper(input);
+    let status = message.status();
+    let mut rates = message.rate_limits_decoder();
+    while rates
+        .advance()
+        .map_err(|_| DecodeError::InvalidField)?
+        .is_some()
+    {}
+    let mut message = rates.parent().map_err(|_| DecodeError::InvalidField)?;
+    if expected_id.is_empty() || text(input, message.id_decoder())? != expected_id {
+        return Err(DecodeError::InvalidField);
+    }
+    Ok(status)
+}
+
 /// Correlate with the pending request before accepting levels; the payload has no symbol.
 /// The future session must also bind that request to an instrument and cycle token.
 pub(crate) fn decode<'a>(
@@ -365,4 +411,26 @@ fn validate_depth(input: &[u8], limits: DecodeLimits) -> Result<(), DecodeError>
         cursor.bytes(count.checked_mul(16).ok_or(DecodeError::LimitExceeded)?)?;
     }
     cursor.finish()
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    #[test]
+    fn shutdown_layout_is_bounded_and_exact() {
+        let mut bytes = Vec::new();
+        for value in [8_u16, 610, 3, 5] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&1_i64.to_le_bytes());
+        assert_eq!(shutdown_event(&bytes), Ok(true));
+        for len in 4..bytes.len() {
+            assert!(shutdown_event(&bytes[..len]).is_err());
+        }
+        let mut invalid = bytes.clone();
+        invalid.extend_from_slice(&[0]);
+        assert_eq!(shutdown_event(&invalid), Err(DecodeError::TrailingData));
+        bytes[8..16].copy_from_slice(&(-1_i64).to_le_bytes());
+        assert_eq!(shutdown_event(&bytes), Err(DecodeError::InvalidField));
+    }
 }

@@ -12,9 +12,9 @@ orchestration and venue-wide request scheduling remain pending. A
 sequence gating and bounded book mutation. Its additional
 [initial synchronization path](../../docs/spot-recovery.md) preserves bounded increments
 while retrying obsolete snapshots, with an independent result port on `WriterThread`;
-a persistent snapshot task now fetches real
+a [persistent snapshot task](../../docs/spot-snapshot-session.md) now fetches real
 WebSocket API responses through that port, with shared admission and local fixture
-server tests. A single-attempt Spot bootstrap now owns
+server tests. A [single-attempt Spot bootstrap](../../docs/spot-bootstrap.md) now owns
 the raw depth route, gates snapshot dialing, places both I/O tasks on its dedicated
 reader runtime, and coordinates writer/child shutdown. A bounded Spot supervisor now joins old attempts,
 advances generation/cycle and applies jitter/budgets before replacement. A [freshness watchdog](../../docs/spot-freshness.md) now supplies

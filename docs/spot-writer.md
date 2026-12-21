@@ -21,9 +21,9 @@ thread tests and the writer resource probe now inject owned fixture snapshots th
 Direct `Writer` tests retain explicit supplied-seed and fail-on-gap coverage.
 
 The [initial synchronization path](spot-recovery.md) buffers increments across
-obsolete-snapshot retries. The persistent snapshot session
+obsolete-snapshot retries. The [persistent snapshot session](spot-snapshot-session.md)
 fetches responses through the same port used by fixture injection;
-bootstrap coordinates reader and writer startup, and the
+[bootstrap](spot-bootstrap.md) coordinates reader and writer startup, and the
 supervisor adds bounded replacement after joined teardown.
 [Local freshness](spot-freshness.md) is integrated. USD-M integration, immutable
 consumer publication and production acceptance remain incomplete. Neither Following

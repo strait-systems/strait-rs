@@ -12,8 +12,23 @@ pub struct SnapshotPort {
     monitor: QueueMonitor,
     max_bytes: usize,
     max_id_bytes: usize,
+    symbol: Box<str>,
+    decode: crate::connector::binance::spot::sbe::DecodeLimits,
 }
 impl SnapshotPort {
+    pub(crate) fn decode_limits(&self) -> crate::connector::binance::spot::sbe::DecodeLimits {
+        self.decode
+    }
+    pub(crate) fn source(&self) -> QueueMonitor {
+        self.monitor.clone()
+    }
+    pub(crate) fn symbol(&self) -> &str {
+        &self.symbol
+    }
+    pub(crate) fn max_payload_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
     /// Sticky intent, safe to poll. Bind ticket to the instrument and a unique wire ID.
     pub fn request(&self) -> Option<SnapshotTicket> {
         *self.requests.borrow()
@@ -74,6 +89,8 @@ impl WriterThread {
         }
         let max_bytes = config.max_seed_retained_bytes;
         let max_id_bytes = config.decode.max_message_bytes;
+        let symbol = config.symbol.clone();
+        let decode = config.decode;
         let mut watchdog = super::super::freshness::Watchdog::new(config.freshness, Instant::now());
         let recovery = Recovery::new(config, limits, Instant::now())?;
         let (requests, request_rx) = watch::channel(None);
@@ -84,6 +101,8 @@ impl WriterThread {
             monitor: monitor.clone(),
             max_bytes,
             max_id_bytes,
+            symbol,
+            decode,
         };
         let (owner, observer) = ThreadOwner::spawn(
             "strait-spot-recovery",

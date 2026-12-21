@@ -54,6 +54,10 @@ activated by documentation or local workflow validation alone.
 
 - [Spot initial snapshot catch-up](spot-recovery.md): bounded retained increments, retry tickets and independent snapshot-result ingress.
 
+- [Spot persistent snapshot session](spot-snapshot-session.md): WebSocket API acquisition, bounded shared admission, deadlines and local integration evidence.
+
+- [Spot single-attempt bootstrap](spot-bootstrap.md): raw stream startup, dedicated reader/writer ownership, admission and joined shutdown.
+
 The [Spot freshness prototype](spot-freshness.md) adds independent idle watchdog checks,
 local timing evidence and use-time freshness evaluation; immutable consumer book
 publication and production latency acceptance remain pending.

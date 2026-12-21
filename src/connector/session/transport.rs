@@ -133,6 +133,12 @@ pub struct Report {
 }
 
 impl Session {
+    /// Product opt-in: raw Spot stream sends no controls except automatic Pong.
+    pub(crate) fn limit_spot_pongs(mut self) -> Self {
+        self.spot_controls = true;
+        self
+    }
+
     /// Request headers are built/resolved by the product adapter during setup.
     /// Plain ws is allowed only for a literal loopback address, never DNS localhost.
     pub fn new(

@@ -1,7 +1,11 @@
+#[path = "../examples/support/spot_bootstrap_fixture.rs"]
+mod bootstrap_fixture;
 #[path = "../examples/support/spot_writer_fixture.rs"]
 mod fixture;
 #[path = "../examples/support/spot_recovery_fixture.rs"]
 mod recovery_fixture;
+#[path = "../examples/support/spot_snapshot_fixture.rs"]
+mod snapshot_fixture;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use std::{hint::black_box, time::Instant};
 use strait::connector::binance::spot::writer::{BacklogObservation, Outcome};
@@ -28,6 +32,69 @@ fn bench(c: &mut Criterion) {
             .unwrap();
         b.iter(|| black_box(evidence).at(black_box(now), true, false));
     });
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    for large in [false, true] {
+        c.bench_function(
+            if large {
+                "spot_bootstrap/large_raw_depth_and_snapshot"
+            } else {
+                "spot_bootstrap/small_raw_depth_and_snapshot"
+            },
+            |b| {
+                b.iter(|| {
+                    let stats = runtime.block_on(bootstrap_fixture::run(
+                        large,
+                        bootstrap_fixture::Fault::None,
+                    ));
+                    assert_eq!(
+                        (
+                            stats.depth,
+                            stats.inputs,
+                            stats.requests,
+                            stats.responses,
+                            stats.child_exits
+                        ),
+                        (32, 32, 2, 2, 0)
+                    );
+                    assert_eq!(stats.best_bid, if large { 1000 } else { 1250 });
+                    assert_eq!(
+                        stats.failure,
+                        strait::connector::session::Failure::Cancelled
+                    );
+                    black_box(stats.startup)
+                });
+            },
+        );
+    }
+    for large in [false, true] {
+        c.bench_function(
+            if large {
+                "spot_snapshot/large_loopback_cold_cycle"
+            } else {
+                "spot_snapshot/small_loopback_cold_cycle"
+            },
+            |b| {
+                b.iter(|| {
+                    let stats = runtime.block_on(snapshot_fixture::run(large));
+                    assert_eq!(
+                        (
+                            stats.requests,
+                            stats.responses,
+                            stats.inputs,
+                            stats.replayed
+                        ),
+                        (2, 2, 32, 32)
+                    );
+                    black_box(stats.catchup)
+                });
+            },
+        );
+    }
 
     for large in [false, true] {
         c.bench_function(
