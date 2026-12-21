@@ -3,6 +3,7 @@
 //! No automatic retries, book mutation, or freshness claims.
 //! See the connector README for ownership and integration boundaries.
 
+pub mod execution;
 mod payload;
 pub use payload::{Payload, PayloadError};
 mod queue;
