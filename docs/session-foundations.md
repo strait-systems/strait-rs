@@ -8,7 +8,7 @@
 - A lifecycle owner with checked forward transitions, stop completion, sticky first
   failure, and watch-based observation. Owner disappearance is unusable unless
   shutdown was completed. The primitive itself does not spawn/join tasks; the
-  transport layer now owns single-attempt socket execution.
+  [transport layer](websocket-transport.md) now owns single-attempt socket execution.
 - A preallocated FIFO with one non-cloneable sender and receiver. Queue item count
   and trusted retained-backing charges are bounded separately from message length.
   Payloads are now immutable Bytes-backed values; see [migration evidence](bytes-payload.md).

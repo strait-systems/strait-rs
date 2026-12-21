@@ -19,6 +19,9 @@ requirements describe the acceptance target rather than completed capabilities.
 | [Testing and performance](testing.md) | Executable correctness evidence, benchmark/profile workflow, fixtures, and implementation gates |
 | [Paired execution probe](paired-execution.md) | Dedicated reader/runtime and polling writer skeleton, affinity policy, lifecycle tests and synthetic load evidence |
 | [Bytes payload](bytes-payload.md) | Immutable payload ownership, retained-memory accounting, migration tests and measurements |
+| [WebSocket reserve experiment](websocket-reserve-experiment.md) | Isolated stock/candidate buffer-reservation comparison, receive regression tests and retention-sensitive results |
+| [WebSocket transport](websocket-transport.md) | Single-attempt receive/control owner, dedicated reader runtime, local-server faults and initial TCP measurements |
+| [Multi-connection load probe](websocket-multi-load.md) | Shared/dedicated reader and writer-group comparisons, planned-arrival delays, control RTT and overload evidence |
 | [Session foundations](session-foundations.md) | Implemented single-attempt lifecycle/queue/watchdog primitives, initial measurements, and integration gaps |
 | [Connections](connections.md) | Connection lifecycle, backoff/jitter, sequence continuity, stale detection, and aggregate capacity |
 | [Security and resilience](security.md) | Untrusted input, task supervision, supply chain, and security verification |

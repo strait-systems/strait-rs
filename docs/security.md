@@ -4,7 +4,11 @@ Public market data is untrusted input. Production safety includes preventing fal
 books, silent stale output, CPU/memory exhaustion, and compromised builds. Apply this
 contract alongside [production engineering](engineering.md) and [testing](testing.md).
 Spot has a bounded SBE protocol reader with offline tests and mutation smoke coverage.
-Transport is not implemented; no security certification is claimed.
+A [single-attempt WebSocket transport](websocket-transport.md) has local fault tests;
+the full product pipeline and production security acceptance remain incomplete.
+A Spot supervisor now preserves typed failure delivery, joins
+old owners before bounded retries and keeps rate-limited budgets halted. Its dependency
+advisory-scan and integrated production evidence gaps are recorded with the implementation.
 
 ## Input and Transport
 

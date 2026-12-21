@@ -260,7 +260,7 @@ stock-copy baseline is concrete; the fully tracked native mode is not implemente
 The current evidence does not justify claiming that native Bytes is universally
 better or production-accepted.
 
-The follow-up isolated reserve experiment
+The follow-up [isolated reserve experiment](websocket-reserve-experiment.md)
 compares stock and modified library code at three retention windows, with allocation
 counting separated from timing. It refines the backlog-only finding above: native
 handoff can win with prompt consumption. The candidate reserve change reduces

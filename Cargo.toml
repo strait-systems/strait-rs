@@ -15,7 +15,7 @@ categories = ["network-programming"]
 spot_stream = { version = "0.1.0", path = "generated/binance-stream" }
 spot_sbe = { version = "0.1.0", path = "generated/binance-api" }
 # Async runtime
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync", "io-util"] }
 
 # WebSocket
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }

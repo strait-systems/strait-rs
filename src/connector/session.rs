@@ -1,10 +1,11 @@
 //! Transport-independent, single-attempt WebSocket session foundations.
 //!
-//! No automatic retries, book mutation, or freshness claims.
+//! Single-attempt transport is available; no automatic retries, book mutation, or freshness claims.
 //! See the connector README for ownership and integration boundaries.
 
 pub mod execution;
 mod payload;
+pub mod transport;
 pub use payload::{Payload, PayloadError};
 mod queue;
 pub use queue::{

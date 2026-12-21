@@ -2,6 +2,10 @@
 //! Startup/termination are independent of data capacity. See execution evidence docs.
 mod placement;
 
+pub(crate) fn place_reader(placement: Placement) -> Result<(), ExecutionFailure> {
+    placement.validate()?;
+    placement::bind(placement, true).map(|_| ())
+}
 pub use placement::Placement;
 
 use super::{
