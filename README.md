@@ -2,9 +2,10 @@
 
 **Low-latency CEX market data connectivity and local order books in Rust.**
 
-> **Status:** Early development. Spot SBE depth/snapshot decoding and a pure sequence
-> gate are implemented with offline fixtures. Network sessions, recovery orchestration,
-> and local books are not implemented; APIs are unstable.
+> **Status:** Early development. Spot raw SBE depth, bounded reader/writer queues,
+> snapshot alignment, a single-instrument book and bounded reconnect are implemented
+> with fixture/local-server tests. Local [freshness checks](docs/spot-freshness.md) are integrated. USD-M integration and immutable consumer publication
+> and production acceptance remain incomplete; APIs are unstable.
 
 Strait is an open-source Rust project focused on public market data: exchange feeds, snapshot/update synchronization,
 sequence validation, local L2 books, and recovery. **Low latency is a core design
@@ -18,7 +19,7 @@ costs, queueing, task handoffs, and publication are part of the latency budget. 
 mutation model. High-frequency production use is the acceptance target, not a
 claim about the current implementation.
 Numerical targets will be set from reproducible baselines on documented hardware;
-only local decoder microbenchmarks exist, not integrated latency results.
+local component and transport probes exist, with no production latency acceptance.
 See [latency requirements](docs/latency.md).
 The [Day 0 contract](docs/latency.md#day-0-operating-contract) fixes environment,
 load, freshness, resource limits, and evidence required with each implementation.
@@ -31,6 +32,16 @@ The first implemented component is the **offline Spot SBE protocol core**:
 - **Exact numerics:** checked integer prices/quantities, with conversion factors prepared once per batch.
 - **Reusable storage:** preallocate one level buffer and return borrowed views; the small-fixture probe records zero warmed heap allocations.
 - **Explicit sequence acceptance:** stage an action, then advance sequence state only after application is acknowledged.
+
+The [Spot writer integration](docs/spot-writer.md) now applies accepted actions to a
+bounded L2 book on its owning OS thread, with independent reference-book tests.
+A separate [initial synchronization path](docs/spot-recovery.md) preserves bounded
+increments across obsolete-snapshot retries and accepts independently delivered results.
+A [persistent snapshot session](docs/spot-snapshot-session.md) now connects that port
+to the WebSocket API with bounded shared admission. A [single-attempt product bootstrap](docs/spot-bootstrap.md) now coordinates the raw
+depth route, snapshot task and dedicated writer. The [Spot supervisor](docs/spot-supervisor.md) adds bounded reconnect after joined
+shutdown, with identity isolation and typed permanent failures. Live/Fresh publication
+and production acceptance remain pending.
 
 See the [design walkthrough and performance evidence](docs/low-latency-design.md)
 for source links, measured tradeoffs, and the planned single-writer pipeline.

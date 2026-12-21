@@ -250,6 +250,10 @@ pub async fn run(large: bool, fault: Fault) -> Stats {
     depth_server.await.unwrap();
     let server_requests = snapshot_server.await.unwrap();
     let requests = result.io.snapshot.as_ref().map_or(0, |r| r.requests);
+    if fault == Fault::UpdateOrder {
+        use strait::connector::binance::spot::supervisor::{Cause, Disposition, classify};
+        assert_eq!(classify(&result), Disposition::Retry(Cause::UpdateOrder));
+    }
     if fault == Fault::None {
         assert_eq!(requests, server_requests);
     } else {

@@ -58,6 +58,8 @@ activated by documentation or local workflow validation alone.
 
 - [Spot single-attempt bootstrap](spot-bootstrap.md): raw stream startup, dedicated reader/writer ownership, admission and joined shutdown.
 
+- [Spot supervisor 图解](spot-supervisor.md): 状态机、退出时序、generation/cycle 隔离、typed failure 与 bounded full-jitter retry。
+
 The [Spot freshness prototype](spot-freshness.md) adds independent idle watchdog checks,
 local timing evidence and use-time freshness evaluation; immutable consumer book
 publication and production latency acceptance remain pending.

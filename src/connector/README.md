@@ -16,7 +16,7 @@ a [persistent snapshot task](../../docs/spot-snapshot-session.md) now fetches re
 WebSocket API responses through that port, with shared admission and local fixture
 server tests. A [single-attempt Spot bootstrap](../../docs/spot-bootstrap.md) now owns
 the raw depth route, gates snapshot dialing, places both I/O tasks on its dedicated
-reader runtime, and coordinates writer/child shutdown. A bounded Spot supervisor now joins old attempts,
+reader runtime, and coordinates writer/child shutdown. A [bounded Spot supervisor](../../docs/spot-supervisor.md) now joins old attempts,
 advances generation/cycle and applies jitter/budgets before replacement. A [freshness watchdog](../../docs/spot-freshness.md) now supplies
 local timing evidence and use-time checks; immutable publication and full acceptance remain pending. The legacy seeded thread API still
 requires a sufficient snapshot.

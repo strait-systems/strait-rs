@@ -58,6 +58,14 @@ impl Admission {
     pub fn is_halted(&self) -> bool {
         self.halted.load(std::sync::atomic::Ordering::Acquire)
     }
+    pub(crate) fn retry_at(&self) -> Option<Instant> {
+        let attempts = self.attempts.lock().ok()?;
+        if attempts.len() >= self.max_attempts {
+            attempts.front()?.checked_add(self.window)
+        } else {
+            None
+        }
+    }
     fn reserve(&self) -> Result<tokio::sync::OwnedSemaphorePermit, Error> {
         if self.is_halted() {
             return Err(Error::RateLimited);
@@ -336,12 +344,18 @@ impl Bootstrap {
             writer,
         })
     }
+    pub(crate) fn joined(&self) -> bool {
+        self.reader.is_none() && self.writer.joined()
+    }
     /// Diagnostic dequeue progress only; not a publication acknowledgement.
     pub fn received(&self) -> u64 {
         self.writer.received()
     }
     pub fn status(&self) -> writer::WriterStatus {
         self.observer.current()
+    }
+    pub(crate) fn retire(&self, cause: Failure) {
+        self.monitor.retire_with(cause);
     }
     pub fn request_stop(&self) {
         self.monitor.retire_with(Failure::Cancelled);

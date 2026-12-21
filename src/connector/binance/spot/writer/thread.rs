@@ -141,7 +141,6 @@ impl<R> ThreadOwner<R> {
     fn progress(&self) -> u64 {
         self.progress.load(Ordering::Acquire)
     }
-    #[cfg(test)]
     fn joined(&self) -> bool {
         self.handle.is_none()
     }

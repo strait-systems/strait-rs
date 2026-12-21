@@ -6,6 +6,8 @@ mod fixture;
 mod recovery_fixture;
 #[path = "../examples/support/spot_snapshot_fixture.rs"]
 mod snapshot_fixture;
+#[path = "../examples/support/spot_supervisor_fixture.rs"]
+mod supervisor_fixture;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use std::{hint::black_box, time::Instant};
 use strait::connector::binance::spot::writer::{BacklogObservation, Outcome};
@@ -33,11 +35,64 @@ fn bench(c: &mut Criterion) {
         b.iter(|| black_box(evidence).at(black_box(now), true, false));
     });
 
+    c.bench_function("spot_retry/full_jitter_16_failures", |b| {
+        b.iter_batched(
+            || {
+                let mut config = supervisor_fixture::settings();
+                config.max_retries = 64;
+                let now = Instant::now();
+                (
+                    strait::connector::binance::spot::retry::Policy::new(config, now).unwrap(),
+                    strait::connector::binance::spot::retry::EntropyJitter::new().unwrap(),
+                    now,
+                )
+            },
+            |(mut policy, mut jitter, now)| {
+                for _ in 0..16 {
+                    black_box(policy.failed(now, now, &mut jitter).unwrap());
+                }
+                black_box((policy, jitter))
+            },
+            BatchSize::PerIteration,
+        );
+    });
+
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(1)
         .build()
         .unwrap();
+    for large in [false, true] {
+        c.bench_function(
+            if large {
+                "spot_supervisor/large_503_reconnect_stable"
+            } else {
+                "spot_supervisor/small_503_reconnect_stable"
+            },
+            |b| {
+                b.iter(|| {
+                    let stats = runtime.block_on(supervisor_fixture::run(large, false));
+                    assert_eq!(
+                        (
+                            stats.attempts,
+                            stats.factory_calls,
+                            stats.generation,
+                            stats.cycle,
+                            stats.requests,
+                            stats.received
+                        ),
+                        (2, 2, 8, 43, 2, 64)
+                    );
+                    assert!(stats.reset);
+                    assert_eq!(
+                        stats.cause,
+                        strait::connector::binance::spot::supervisor::Cause::Cancelled
+                    );
+                    black_box(stats.elapsed)
+                });
+            },
+        );
+    }
     for large in [false, true] {
         c.bench_function(
             if large {

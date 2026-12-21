@@ -1,6 +1,6 @@
 # Spot persistent snapshot request session
 
-The Spot supervisor now owns bounded full-attempt retries above
+The [Spot supervisor](spot-supervisor.md) now owns bounded full-attempt retries above
 this session. It preserves permanent authentication/protocol failures and leaves
 429/418 budgets halted; the standalone session does not reconnect internally.
 

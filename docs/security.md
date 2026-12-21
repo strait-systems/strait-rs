@@ -6,7 +6,7 @@ contract alongside [production engineering](engineering.md) and [testing](testin
 Spot has a bounded SBE protocol reader with offline tests and mutation smoke coverage.
 A [single-attempt WebSocket transport](websocket-transport.md) has local fault tests;
 the full product pipeline and production security acceptance remain incomplete.
-A Spot supervisor now preserves typed failure delivery, joins
+A [Spot supervisor](spot-supervisor.md) now preserves typed failure delivery, joins
 old owners before bounded retries and keeps rate-limited budgets halted. Its dependency
 advisory-scan and integrated production evidence gaps are recorded with the implementation.
 

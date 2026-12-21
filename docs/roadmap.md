@@ -8,7 +8,9 @@ optimization and resilience work. Benchmarking and profiling follow the
 throughout development. See [latency requirements](latency.md).
 Phase milestones remain incomplete. The Spot protocol core now supplies offline
 depth/snapshot decoding, sequence gating, fixtures, and component benchmarks;
-see [implementation scope and evidence](spot-sbe.md). This is not a completed connector.
+see [implementation scope and evidence](spot-sbe.md). This is not a completed connector. The
+[Spot supervisor](spot-supervisor.md) adds locally tested bounded reconnect above the
+single-attempt bootstrap; Freshness/publication and both-product acceptance remain open.
 
 ## Phase 0 · Shared Data Contract
 
@@ -147,3 +149,7 @@ See [testing and performance](testing.md) for scenarios and measurement requirem
 
 **Milestone:** another exchange reuses the shared book without forcing its protocol
 into Binance-specific assumptions. Additional products follow concrete needs.
+
+The [Spot freshness prototype](spot-freshness.md) adds independent idle watchdog checks,
+local timing evidence and use-time freshness evaluation; immutable consumer book
+publication and production latency acceptance remain pending.

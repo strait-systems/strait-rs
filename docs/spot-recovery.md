@@ -29,7 +29,7 @@ The [persistent snapshot session](spot-snapshot-session.md) now supplies network
 acquisition plus a shared reserved connection/weight budget and a fail-closed 429/418
 latch. A [single-attempt product bootstrap](spot-bootstrap.md) now coordinates
 raw-stream startup and joined shutdown. IP-wide management, cooldown recovery,
-the Spot supervisor now supplies bounded jitter/rebuild after
+the [Spot supervisor](spot-supervisor.md) now supplies bounded jitter/rebuild after
 joined teardown. Fine-grained instrument recovery and automatic cooldown resume remain pending.
 API errors are terminal here rather than automatically retried.
 
@@ -143,4 +143,4 @@ the final affected suite passed all 10 Spot writer tests (five new recovery test
 including the loopback WebSocket test. Clippy all targets/features, formatting,
 rustdoc with warnings denied, doc tests and benchmark target builds passed.
 Review found no remaining definite in-scope contract violation; integrated performance,
-long-running fault/resource acceptance and full product acceptance remain incomplete; bounded automatic replacement is now covered by the Spot supervisor.
+long-running fault/resource acceptance and full product acceptance remain incomplete; bounded automatic replacement is now covered by the [Spot supervisor](spot-supervisor.md).

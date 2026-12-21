@@ -296,6 +296,26 @@ event will need a separate interface with an explicit delivery policy.
 
 ## Connection Management
 
+The [connector module README](../src/connector/README.md) records the agreed
+WebSocket session supervision and REST request scheduling boundaries, including
+the initial product mapping and low-latency implementation direction. Its
+[selected execution layout](../src/connector/README.md#selected-execution-layout)
+records paired dedicated reader/writer threads, a current-thread reader runtime,
+one SPSC per connection reader, and core-placement requirements. This runtime
+layout has a [synthetic paired-thread probe](paired-execution.md) and a
+[single-attempt WebSocket transport](websocket-transport.md) with a dedicated reader
+runtime and local TCP measurements. Global/multi-product orchestration, consumer
+publication and production performance acceptance remain pending; the Spot single-instrument
+startup/recovery slices below have local implementation evidence. The [Spot single-instrument writer](spot-writer.md)
+now applies the protocol core to a bounded book. The additional
+[initial snapshot catch-up coordinator](spot-recovery.md) retains bounded increments
+across obsolete-snapshot retries and accepts independent snapshot results on its
+own writer thread. A [persistent snapshot session](spot-snapshot-session.md) now connects that result
+port to the network with bounded admission. The [single-attempt Spot bootstrap](spot-bootstrap.md) now coordinates raw-depth
+startup, snapshot gating, dedicated placement and joined shutdown. The [Spot supervisor](spot-supervisor.md) now performs bounded full-attempt
+replacement after joined teardown; instrument-only recovery, Freshness and publication
+remain pending; the legacy seeded entry point retains its original semantics.
+
 Apply the [connection lifecycle and capacity contract](connections.md). Connection
 management owns admission, deadlines, supervised lifecycle, and retry scheduling;
 product sync machines own protocol continuity and instrument writers own books.
@@ -303,3 +323,7 @@ Multiplexed sockets preserve independent instrument state. Socket failures inval
 all dependent books; instrument-scoped recovery is preferred where the feed permits
 it. The earlier connection-restart sequence applies when recovery requires a new
 socket, not as a mandatory response to every instrument-specific gap.
+
+The [Spot freshness prototype](spot-freshness.md) adds independent idle watchdog checks,
+local timing evidence and use-time freshness evaluation; immutable consumer book
+publication and production latency acceptance remain pending.

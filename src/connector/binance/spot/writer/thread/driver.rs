@@ -209,6 +209,9 @@ impl WriterThread {
         )?;
         Ok((Self { owner }, observer, port))
     }
+    pub(crate) fn joined(&self) -> bool {
+        self.owner.joined()
+    }
     /// Diagnostic dequeued-input count, batched every 32 or upon idle/exit.
     /// Buffered inputs may not yet have committed. Not a book version or freshness.
     pub fn received(&self) -> u64 {

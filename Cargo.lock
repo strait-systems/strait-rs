@@ -1231,6 +1231,7 @@ dependencies = [
  "criterion",
  "futures-util",
  "libc",
+ "rand 0.9.5",
  "reqwest",
  "rtrb",
  "serde",

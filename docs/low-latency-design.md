@@ -1,8 +1,10 @@
 # High-frequency & Low-latency Design
 
 Strait targets predictable receipt-to-view tail latency under sustained and burst
-market-data load. Today, only the **offline Binance Spot SBE protocol core** is
-implemented. USD-M, network sessions, books and publication remain future work.
+market-data load. The current WIP feature branch implements the Spot protocol core, bounded
+reader/writer handoff, single-instrument L2 book, snapshot recovery, bootstrap,
+reconnect supervision and local freshness checks. USD-M integration, immutable
+consumer publication and production acceptance remain incomplete.
 This walkthrough connects the current design to code and evidence; detailed
 requirements remain in the [engineering](engineering.md), [latency](latency.md)
 and [testing](testing.md) contracts.
@@ -29,13 +31,32 @@ it does not apply them to a book or publish a usable view.
 | --- | --- | --- |
 | Schema-generated SBE accessors behind checked framing | Keeps wire layouts schema-derived while rejecting unsupported layouts, truncated spans and excessive counts before accessor use | Preflight adds work; generated accessors alone are unsafe on arbitrary input. Exact-layout rejection needs schema-update operations before live use. See [depth](../src/connector/binance/spot/depth.rs) and [snapshot](../src/connector/binance/spot/snapshot.rs). |
 | Exact integer values and batch-prepared scale conversion | Avoids floating-point rounding and prepares price/quantity conversion factors once per message rather than per level | Per-level sign, overflow and precision checks remain. `u128` values consume storage; no claim that they are the fastest representation. See [numeric types](../src/market_data.rs). |
-| One reserved level buffer, split into bid/ask slices | Reuses storage within configured bounds and returns views without extra level copies or per-message owned strings | Reserves memory upfront; views borrow the decoder and input, preventing reuse until consumption finishes. Async handoff ownership is still to be designed. See [Decoder and LevelBuffer](../src/connector/binance/spot/sbe.rs). |
-| Explicit stage/apply/commit sequence protocol | Prevents sequence state advancing before application is acknowledged; gaps invalidate the cycle and old-cycle inputs are ignored | The caller must apply the entire action before commit and invalidate on failure. Snapshot-await buffering and consumer invalidation are not implemented. See [SequenceGate](../src/connector/binance/spot/sync.rs). |
+| One reserved level buffer, split into bid/ask slices | Reuses storage within configured bounds and returns views without extra level copies or per-message owned strings | Reserves memory upfront; views borrow the decoder and input, preventing reuse until consumption finishes. Owned raw Payloads cross a bounded SPSC; decoded views stay within the writer. See [Decoder and LevelBuffer](../src/connector/binance/spot/sbe.rs). |
+| Explicit stage/apply/commit sequence protocol | Prevents sequence state advancing before application is acknowledged; gaps invalidate the cycle and old-cycle inputs are ignored | The caller must apply the entire action before commit and invalidate on failure. Writer-owned snapshot-await buffering and independent source fencing are implemented; immutable consumer views remain pending. See [SequenceGate](../src/connector/binance/spot/sync.rs). |
 
 Decode work grows with levels, validated text bytes and rate-limit entries. Layout
 preflight skips level spans without decoding each entry; numeric conversion still
 visits every level. High-frequency relevance comes from bounding and understanding
 repeated work, not from a demonstrated production message-rate guarantee.
+
+## Current Spot Integration (WIP)
+
+The reader sends owned raw messages through a count/retained-byte-bounded SPSC.
+One writer owns decoding, sequence decisions, bounded L2 mutation and commit;
+snapshot I/O stays in a separate session. Recovery retains increments across
+obsolete-snapshot retries and replays bounded FIFO batches. The supervisor fences
+failed generations and joins old tasks/threads before replacement. Freshness checks
+run during idle turns and expire timing evidence at observation time.
+
+These mechanisms and their tradeoffs are documented in [session foundations](session-foundations.md),
+[writer](spot-writer.md), [recovery](spot-recovery.md),
+[snapshot session](spot-snapshot-session.md), [bootstrap](spot-bootstrap.md),
+[supervisor](spot-supervisor.md) and [freshness](spot-freshness.md).
+The sorted-Vec book has worst-case O(kD) update shifts; the writer busy-polls,
+so CPU/headroom and scheduling acceptance require reference-runner evidence.
+Component and local-server benchmark/profile records are scoped to their reports;
+they do not establish integrated receipt-to-consumer tails. Historical decoder
+measurements below remain specific to the recorded decoder versions and fixtures.
 
 ## Performance Evidence
 
@@ -72,11 +93,12 @@ compatibility with real captured exchange traffic. See [protocol scope and comma
 
 ## Planned Receipt-to-view Pipeline
 
-One logical writer per instrument will own book mutation, sequence/cycle state
-and ordered publication. Readers and snapshot workers will supply bounded,
-cycle-tagged inputs; consumers will receive immutable views. This is the
+One logical writer per instrument owns book mutation and sequence/cycle state.
+Readers and snapshot workers supply bounded, cycle-tagged inputs; ordered immutable
+consumer publication remains planned. This is the
 [ownership contract](engineering.md#single-writer-is-the-default-ownership-model),
-not a completed pipeline.
+not a completed consumer publication pipeline. The current Spot writer already
+owns mutation and sequence state; immutable consumer book views remain pending.
 
 The next integration must measure queue residence, decode/apply/publication and
 consumer-observed age under sustained, burst and overload conditions. Sequence

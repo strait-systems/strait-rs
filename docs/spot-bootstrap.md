@@ -1,6 +1,6 @@
 # Spot single-attempt product bootstrap
 
-The additional Spot supervisor now drives this single-attempt
+The additional [Spot supervisor](spot-supervisor.md) now drives this single-attempt
 owner through joined teardown, full-jitter retry and checked identity replacement.
 The standalone Bootstrap API retains its single-attempt semantics.
 
