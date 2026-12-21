@@ -8,16 +8,16 @@ USD-M public market data. Transport-independent session primitives are implement
 [single-attempt WebSocket transport](../../docs/websocket-transport.md) now runs
 on a dedicated reader thread with local-server tests. Multi-product registry/lifecycle
 orchestration and venue-wide request scheduling remain pending. A
-single-instrument Spot writer now integrates decoding,
+[single-instrument Spot writer](../../docs/spot-writer.md) now integrates decoding,
 sequence gating and bounded book mutation. Its additional
-initial synchronization path preserves bounded increments
+[initial synchronization path](../../docs/spot-recovery.md) preserves bounded increments
 while retrying obsolete snapshots, with an independent result port on `WriterThread`;
 a persistent snapshot task now fetches real
 WebSocket API responses through that port, with shared admission and local fixture
 server tests. A single-attempt Spot bootstrap now owns
 the raw depth route, gates snapshot dialing, places both I/O tasks on its dedicated
 reader runtime, and coordinates writer/child shutdown. A bounded Spot supervisor now joins old attempts,
-advances generation/cycle and applies jitter/budgets before replacement. A freshness watchdog now supplies
+advances generation/cycle and applies jitter/budgets before replacement. A [freshness watchdog](../../docs/spot-freshness.md) now supplies
 local timing evidence and use-time checks; immutable publication and full acceptance remain pending. The legacy seeded thread API still
 requires a sufficient snapshot.
 Names below describe logical responsibilities rather than final Rust types or a
@@ -185,7 +185,7 @@ alternative, not the default implementation. Do not revise the repository's
 | --- | --- |
 | Bounded SPSC, byte limits, receipt timestamps, queue-age observation | Implemented primitives with local component evidence |
 | Generation, single-attempt lifecycle and independent terminal notification | Implemented primitives; bounded Spot attempt supervision is available above; global registry remains pending |
-| Periodic queue watchdog | Tokio helper plus synchronous backlog/control checks in synthetic writer; Spot writer freshness integrated; see policy and evidence |
+| Periodic queue watchdog | Tokio helper plus synchronous backlog/control checks in synthetic writer; Spot writer freshness integrated; see [policy and evidence](../../docs/spot-freshness.md) |
 | Paired reader/writer OS threads and current-thread reader runtime | Synthetic/local TCP probes plus a dedicated Spot single-instrument book writer; production placement acceptance pending |
 | Affinity, physical-core/SMT placement and resource isolation | Linux affinity/readback code implemented; Linux verification and deployment isolation pending |
 | Single-attempt WebSocket I/O supervision | Implemented: dedicated reader runtime, bounded turns, automatic control flush, cancellation/deadlines and queue fencing; Spot raw-route bootstrap and bounded retries available; dynamic/multi-product orchestration pending |
@@ -444,9 +444,9 @@ book integration, tests use an explicit receiving harness, not a fictional live 
 Dashboards and long-term metric export can follow; timing capture, watchdog state,
 and local reproducible evidence belong in the first slice.
 
-Spot writer freshness policy and observer checks are implemented as a local prototype; immutable book publication remains pending.
+Spot writer [freshness policy and observer checks](../../docs/spot-freshness.md) are implemented as a local prototype; immutable book publication remains pending.
 
 The Spot supervisor actively detects expired writer watchdog evidence (including
 startup without evidence), fences with Deadline and joins both old OS threads
 before bounded retry. This runs in existing management polls; see
-watchdog and thread/task joins.
+[watchdog and thread/task joins](../../docs/spot-freshness.md#supervisor-actively-detects-a-stalled-writer).

@@ -70,7 +70,7 @@ fn digest(decoder: &mut Decoder, input: &[u8], stream: bool, scales: Scales) -> 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut decoder = Decoder::new(DecodeLimits {
         max_message_bytes: 256 * 1024,
-        max_levels: 10000,
+        max_levels_per_message: 10000,
         max_symbol_bytes: 32,
         max_rate_limits: 8,
     })?;

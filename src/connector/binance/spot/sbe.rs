@@ -38,7 +38,7 @@ pub enum DecodeError {
 pub struct DecodeLimits {
     pub max_message_bytes: usize,
     /// Total bids plus asks, not a per-side limit.
-    pub max_levels: usize,
+    pub max_levels_per_message: usize,
     pub max_symbol_bytes: usize,
     pub max_rate_limits: usize,
 }
@@ -62,7 +62,7 @@ impl Decoder {
     pub fn new(limits: DecodeLimits) -> Result<Self, DecodeError> {
         let mut levels = Vec::new();
         levels
-            .try_reserve_exact(limits.max_levels)
+            .try_reserve_exact(limits.max_levels_per_message)
             .map_err(|_| DecodeError::LimitExceeded)?;
         Ok(Self {
             limits,

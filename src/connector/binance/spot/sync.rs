@@ -6,10 +6,50 @@
 //! SBE `firstBookUpdateId`/`lastBookUpdateId` correspond to JSON `U`/`u`;
 //! the snapshot supplies `lastUpdateId`. These are Spot rules, not USD-M `pu` rules.
 
+use crate::connector::session::Generation;
+use std::num::NonZeroU64;
+
+/// Instrument synchronization identity, monotonic across connection replacements.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct SyncCycle(NonZeroU64);
+
+impl SyncCycle {
+    pub const fn new(value: NonZeroU64) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+
+    /// Exhaustion is terminal; synchronization identities never wrap.
+    pub fn successor(self) -> Option<Self> {
+        self.get()
+            .checked_add(1)
+            .and_then(NonZeroU64::new)
+            .map(Self)
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::SyncCycle;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn cycle_advances_without_wrapping() {
+        let first = SyncCycle::new(NonZeroU64::new(1).unwrap());
+        let next = first.successor().unwrap();
+        assert_eq!(next.get(), 2);
+        assert!(next > first);
+        assert!(SyncCycle::new(NonZeroU64::MAX).successor().is_none());
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CycleToken {
-    pub connection_generation: u64,
-    pub sync_cycle: u64,
+    pub connection_generation: Generation,
+    pub sync_cycle: SyncCycle,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,10 +99,17 @@ pub struct Commit {
     state: SequenceState,
 }
 
+/// Spot snapshot/update sequence state machine; does not mutate the order book.
+/// Approves at most one pending action. The owner applies it to the book, then
+/// calls `commit` so confirmed sequence state advances only after successful mutation.
 #[derive(Debug)]
 pub struct SequenceGate {
+    /// Current connection generation and synchronization cycle; fences stale inputs.
     token: CycleToken,
+    /// Confirmed synchronization state and, when available, last applied update ID.
     state: SequenceState,
+    /// Approved action awaiting application acknowledgement, not an input queue.
+    /// Another action cannot be approved until this is committed or invalidated.
     pending: Option<Commit>,
 }
 
@@ -96,6 +143,10 @@ impl SequenceGate {
         self.state = SequenceState::Invalid;
         self.pending = None;
     }
+    /// Approve snapshot installation for the current cycle while awaiting a snapshot.
+    /// Stages a transition to Bridging at the snapshot's last update ID; the owner
+    /// must install the snapshot in the book before confirming the returned commit.
+    /// Does not decode snapshot data or mutate the book; stale tokens are ignored.
     pub fn snapshot(
         &mut self,
         token: CycleToken,
@@ -116,6 +167,11 @@ impl SequenceGate {
         }
         Ok(self.stage(SequenceState::Bridging { last_update_id }))
     }
+    /// Check an incremental depth update's inclusive first/last sequence range.
+    /// Decides whether to await a snapshot, ignore stale/duplicate input, or approve
+    /// snapshot bridging/continued sequence progress. Gaps fail the current sequence.
+    /// On Apply, the owner must mutate the book successfully before committing;
+    /// this method does not decode levels or apply them to the book.
     pub fn update(
         &mut self,
         token: CycleToken,

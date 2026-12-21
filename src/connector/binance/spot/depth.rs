@@ -137,7 +137,7 @@ fn validate_layout(input: &[u8], limits: DecodeLimits) -> Result<(), DecodeError
         }
         let count = usize::from(reader.u16()?);
         total = total.checked_add(count).ok_or(DecodeError::LimitExceeded)?;
-        if total > limits.max_levels {
+        if total > limits.max_levels_per_message {
             return Err(DecodeError::LimitExceeded);
         }
         reader.bytes(count.checked_mul(16).ok_or(DecodeError::LimitExceeded)?)?;

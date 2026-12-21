@@ -54,7 +54,7 @@ commits sequence progress only after successful application. Failure of a
 required advancing event invalidates the cycle. Follow the product's bounded
 recovery or stop policy before publishing usable state again.
 
-For Binance Spot, the writer passes
+For [Binance Spot](spot-writer.md#bounded-book-baseline), the writer passes
 decoded snapshots and increments directly to the book. An increment ordering violation triggers bounded
 resynchronization. The [Spot snapshot decoder](../src/connector/binance/spot/snapshot.rs)
 checks order at decode time and also requires positive quantities and an uncrossed, unlocked

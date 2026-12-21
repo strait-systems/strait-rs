@@ -359,7 +359,7 @@ fn validate_depth(input: &[u8], limits: DecodeLimits) -> Result<(), DecodeError>
         }
         let count = usize::try_from(cursor.u32()?).map_err(|_| DecodeError::LimitExceeded)?;
         total = total.checked_add(count).ok_or(DecodeError::LimitExceeded)?;
-        if total > limits.max_levels {
+        if total > limits.max_levels_per_message {
             return Err(DecodeError::LimitExceeded);
         }
         cursor.bytes(count.checked_mul(16).ok_or(DecodeError::LimitExceeded)?)?;

@@ -6,6 +6,10 @@ pub(crate) fn place_reader(placement: Placement) -> Result<(), ExecutionFailure>
     placement.validate()?;
     placement::bind(placement, true).map(|_| ())
 }
+pub(crate) fn place_writer(placement: Placement) -> Result<(), ExecutionFailure> {
+    placement.validate()?;
+    placement::bind(placement, false).map(|_| ())
+}
 pub use placement::Placement;
 
 use super::{

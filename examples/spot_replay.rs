@@ -7,7 +7,7 @@ use strait::market_data::Scale;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let limits = DecodeLimits {
         max_message_bytes: 4096,
-        max_levels: 16,
+        max_levels_per_message: 16,
         max_symbol_bytes: 32,
         max_rate_limits: 8,
     };
@@ -17,8 +17,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut storage = Decoder::new(limits)?;
     let token = CycleToken {
-        connection_generation: 1,
-        sync_cycle: 1,
+        connection_generation: strait::connector::session::Generation::new(
+            std::num::NonZeroU64::new(1).unwrap(),
+        ),
+        sync_cycle: strait::connector::binance::spot::sync::SyncCycle::new(
+            std::num::NonZeroU64::new(1).unwrap(),
+        ),
     };
     let mut gate = SequenceGate::new(token);
     let response = storage.decode_snapshot(

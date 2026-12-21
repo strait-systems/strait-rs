@@ -4,8 +4,9 @@ For a quick introduction to the implemented low-latency mechanisms and their evi
 start with the [design walkthrough](low-latency-design.md).
 Read [design and scope](design.md) for project direction, then [architecture](architecture.md)
 for modules and data flow. Before implementing a component, read its applicable
-contracts below. The repository has an offline Spot protocol core; broader pipeline
-requirements describe the acceptance target rather than completed capabilities.
+contracts below. The repository has a partial Spot connector with protocol decoding, bounded
+transport/writer integration, recovery and local freshness checks. Consumer book
+publication and broader pipeline acceptance remain incomplete.
 
 ## Design and Engineering
 
@@ -28,6 +29,7 @@ requirements describe the acceptance target rather than completed capabilities.
 | [Security and resilience](security.md) | Untrusted input, task supervision, supply chain, and security verification |
 | [Roadmap](roadmap.md) | Implementation phases and milestone acceptance |
 | [Spot SBE](spot-sbe.md) | Selected feed/schemas, implemented protocol-core scope, replay and evidence |
+| [Spot writer](spot-writer.md) | Bounded L2 engine, single-instrument decode/sync/apply ownership, local socket integration and initial performance evidence |
 
 Keep detailed requirements in their owning document. Other documents summarize and
 link to them; skill instructions apply these contracts rather than maintain copies.
@@ -49,3 +51,9 @@ is defined in [AGENTS.md](../AGENTS.md).
 
 These setup guides are for repository maintainers. Remote GitHub settings are not
 activated by documentation or local workflow validation alone.
+
+- [Spot initial snapshot catch-up](spot-recovery.md): bounded retained increments, retry tickets and independent snapshot-result ingress.
+
+The [Spot freshness prototype](spot-freshness.md) adds independent idle watchdog checks,
+local timing evidence and use-time freshness evaluation; immutable consumer book
+publication and production latency acceptance remain pending.

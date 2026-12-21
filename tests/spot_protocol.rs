@@ -15,7 +15,7 @@ fn full_depth_snapshot_checks_total_count_boundary_and_order() {
     let bytes = include_bytes!("fixtures/binance/spot/snapshot-10000.bin");
     let mut l = limits();
     l.max_message_bytes = bytes.len();
-    l.max_levels = 10000;
+    l.max_levels_per_message = 10000;
     let mut buffer = Decoder::new(l).unwrap();
     let response = buffer.decode_snapshot(bytes, "snap1", scales()).unwrap();
     let snapshot::SnapshotResult::Depth(d) = response.result else {
@@ -24,7 +24,7 @@ fn full_depth_snapshot_checks_total_count_boundary_and_order() {
     assert_eq!((d.bids.len(), d.asks.len()), (5000, 5000));
     assert_eq!(d.bids[4999].price.units(), 6_495_001);
     assert_eq!(d.asks[4999].price.units(), 6_505_099);
-    l.max_levels = 9999;
+    l.max_levels_per_message = 9999;
     let mut limited = Decoder::new(l).unwrap();
     assert_eq!(
         limited
@@ -46,7 +46,7 @@ fn full_depth_snapshot_checks_total_count_boundary_and_order() {
 fn limits() -> DecodeLimits {
     DecodeLimits {
         max_message_bytes: 4096,
-        max_levels: 16,
+        max_levels_per_message: 16,
         max_symbol_bytes: 32,
         max_rate_limits: 8,
     }
@@ -111,8 +111,12 @@ fn scales() -> Scales {
 }
 fn token() -> CycleToken {
     CycleToken {
-        connection_generation: 1,
-        sync_cycle: 1,
+        connection_generation: strait::connector::session::Generation::new(
+            std::num::NonZeroU64::new(1).unwrap(),
+        ),
+        sync_cycle: strait::connector::binance::spot::sync::SyncCycle::new(
+            std::num::NonZeroU64::new(1).unwrap(),
+        ),
     }
 }
 fn committed(gate: &mut SequenceGate, decision: Decision) {
@@ -234,7 +238,7 @@ fn limits_layout_identity_and_corruption_fail_closed() {
         DecodeError::TrailingData
     );
     let mut small = limits();
-    small.max_levels = 2;
+    small.max_levels_per_message = 2;
     let mut bounded = Decoder::new(small).unwrap();
     assert_eq!(
         bounded
@@ -242,7 +246,7 @@ fn limits_layout_identity_and_corruption_fail_closed() {
             .unwrap_err(),
         DecodeError::LimitExceeded
     );
-    small.max_levels = 3;
+    small.max_levels_per_message = 3;
     let mut boundary = Decoder::new(small).unwrap();
     assert!(boundary.decode_depth(DEPTH, "BTCUSDT", scales()).is_ok());
     small.max_message_bytes = DEPTH.len() - 1;
@@ -358,8 +362,12 @@ fn old_cycle_and_commit_cannot_restore_invalid_state() {
     assert_eq!(gate.commit(commit), Err(SyncError::WrongCommit));
     assert_eq!(gate.restart(token()), Err(SyncError::ReusedCycle));
     let next = CycleToken {
-        connection_generation: 2,
-        sync_cycle: 2,
+        connection_generation: strait::connector::session::Generation::new(
+            std::num::NonZeroU64::new(2).unwrap(),
+        ),
+        sync_cycle: strait::connector::binance::spot::sync::SyncCycle::new(
+            std::num::NonZeroU64::new(2).unwrap(),
+        ),
     };
     gate.restart(next).unwrap();
     assert_eq!(gate.snapshot(token(), 999), Ok(Decision::IgnoreStaleCycle));
@@ -464,7 +472,7 @@ fn total_level_limit_handles_all_side_splits_and_reuse() {
     }
 
     let mut bounded = limits();
-    bounded.max_levels = 4;
+    bounded.max_levels_per_message = 4;
     let mut decoder = Decoder::new(bounded).unwrap();
     // Includes each side occupying the entire total bound and both sides empty.
     for (bids, asks) in [(4, 0), (0, 4), (3, 1), (1, 3), (2, 2), (0, 0), (4, 0)] {
@@ -506,7 +514,7 @@ fn total_level_limit_handles_all_side_splits_and_reuse() {
     assert_eq!(d.bids.len(), 4);
     assert!(d.asks.is_empty());
 
-    bounded.max_levels = 0;
+    bounded.max_levels_per_message = 0;
     let mut empty_decoder = Decoder::new(bounded).unwrap();
     let empty = message(0, 0);
     let d = empty_decoder

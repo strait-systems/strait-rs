@@ -10,6 +10,10 @@ warmed HTTP connection pool. USD-M remains independent and is not implemented.
 
 Implemented here:
 
+This document scopes the pure protocol core. The follow-up
+[Spot writer](spot-writer.md) integrates it with a bounded book and dedicated thread;
+the pure gate/decoder themselves remain transport- and book-independent.
+
 - Exact checked prices/quantities, explicitly scaled. Spot quantity is base-asset
   quantity and price is quote units per base unit. No floating-point intermediate.
   Internal units use `u128` (0 through `2^128 - 1`); price rejects zero, while
@@ -117,15 +121,16 @@ units-only and requires matching scale contexts. Keep copied levels with their
 batch/instrument context. The future writer/book must validate instrument identity
 and both scales before application, and publish scales with consumer views. Scale
 changes require controlled rebuilding or exact conversion; wire exponents may vary
-while normalization targets stay fixed. No book-level validation is implemented yet.
+while normalization targets stay fixed. The separate writer/book layer now validates
+declared scales and storage capacity; the protocol core alone does not mutate a book.
 
 `DecodeLimits` explicitly configures complete-message bytes, total bid/ask levels,
-symbol bytes and rate-limit entries. One reusable Vec reserves `max_levels` slots
+symbol bytes and rate-limit entries. One reusable Vec reserves `max_levels_per_message` slots
 at setup for the combined bid/ask count. Bids and asks use the same group decoder:
 append bids, record the split, then append asks. Returned sides borrow slices
 without copying levels or inserting ahead of asks. Decoded totals cannot exceed
 the configured limit. Reserved level storage is
-`max_levels * size_of::<Level>()`, plus Vec/split metadata. On this target `Level` is
+`max_levels_per_message * size_of::<Level>()`, plus Vec/split metadata. On this target `Level` is
 32 bytes after moving scales to batch context. Setup allocation can fail explicitly.
 Warmed within-bound decoding reuses
 that allocation. Cleanup occurs on the owning caller, with no pool or deferred reclaim.

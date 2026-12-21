@@ -51,3 +51,7 @@ harness = false
 [[bench]]
 name = "session_queue"
 harness = false
+
+[[bench]]
+name = "spot_writer"
+harness = false

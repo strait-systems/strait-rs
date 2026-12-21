@@ -6,7 +6,7 @@ use strait::market_data::Scale;
 fn protocol(c: &mut Criterion) {
     let limits = DecodeLimits {
         max_message_bytes: 256 * 1024,
-        max_levels: 10000,
+        max_levels_per_message: 10000,
         max_symbol_bytes: 32,
         max_rate_limits: 8,
     };

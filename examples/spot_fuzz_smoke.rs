@@ -12,7 +12,7 @@ fn random(state: &mut u64) -> u64 {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let limits = DecodeLimits {
         max_message_bytes: 4096,
-        max_levels: 16,
+        max_levels_per_message: 16,
         max_symbol_bytes: 32,
         max_rate_limits: 8,
     };

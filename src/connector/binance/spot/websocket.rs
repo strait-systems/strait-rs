@@ -1,5 +1,5 @@
-//! Setup/recovery request construction for the planned persistent snapshot session.
-//! Transport, retry, supervision and credentials are intentionally not exposed yet.
+//! Setup/recovery request construction for `snapshot_session`.
+//! `bootstrap` accepts a caller-built API-key header; secret management and automatic reconnect remain external.
 //!
 //! Official [SBE stream connection rules](https://github.com/binance/binance-spot-api-docs/blob/master/sbe-market-data-streams.md#general-information),
 //! [WebSocket API connection rules](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-api.md#general-api-information),
