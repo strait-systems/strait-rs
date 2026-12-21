@@ -1,4 +1,5 @@
 //! Exact numeric primitives. Wire sequence and recovery state remain in connectors.
+//! See `docs/market-data-contract.md` for venue normalization and batch rules.
 
 /// Decimal places in the internal integer representation (0 through 18).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -145,6 +146,7 @@ pub struct Scales {
 
 /// Absolute quantity at a price. Zero quantity denotes deletion for an increment.
 /// Both values use the enclosing batch/instrument `Scales`; retain that context.
+/// [`crate::book::l2::Book`] checks ordering and uniqueness across each side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Level {
     pub price: Price,

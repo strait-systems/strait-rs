@@ -23,6 +23,13 @@ code to establish actual ownership and call paths, without sweeping unrelated wo
 
 ## Review
 
+For venue, product, decoder, normalization, market data type or L2 changes,
+trace a snapshot and an advancing event from wire fields to the shared book.
+Check the mapping against `docs/market-data-contract.md` and require evidence
+from Connector Acceptance in `docs/testing.md`. Distinguish documented feed
+guarantees from sample observations. Verify how deviations are normalized or
+rejected during both replay and live processing.
+
 Trace an update from receipt through decoding, synchronization, book application,
 and consumer publication. Identify the sole mutation authority per instrument,
 including snapshots, reconnects, timers, cancellation, and late results. Check the

@@ -148,6 +148,9 @@ docs/
 - `book::l2`: exchange-independent level storage, snapshot replacement,
   zero-quantity deletion, and best bid/ask queries; no network I/O or sequence rules.
 
+Each connector maps its feed to the [L2 market data contract](market-data-contract.md).
+The shared book enforces the same admission rules for live and replayed batches.
+
 Raw payloads, endpoints, subscriptions, sequence identifiers, synchronization
 state, and recovery cycle identifiers stay inside each product connector.
 Do not introduce a universal connector trait or shared Binance synchronizer before

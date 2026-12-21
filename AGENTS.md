@@ -16,6 +16,10 @@ applicable measurement/acceptance sections of `docs/testing.md`. `docs/roadmap.m
 defines phase deliverables. Docs are the canonical detailed contract: reference
 rather than duplicate them in skills or invent stronger numerical guarantees.
 
+For venue or product onboarding, decoder and normalization changes, shared market
+data types, or L2 book changes, read `docs/market-data-contract.md` and apply
+the connector acceptance checks in `docs/testing.md`.
+
 ## Mandatory Invariants
 
 - One logical writer per instrument owns book mutation, sequence/sync/cycle state,

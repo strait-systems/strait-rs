@@ -139,6 +139,28 @@ shared CI nor development profiles constitute a production latency guarantee.
 
 ## Connector Acceptance
 
+For every venue and product, document the wire mapping to the
+[L2 market data contract](market-data-contract.md). Cite the feed specification
+and label assumptions supported only by observations. Exercise the same cases
+through each connector with offline fixtures and independently expected results.
+
+- Cover a snapshot and advancing increments with multiple prices on both sides,
+  empty and single-entry sides, replacements, inserts and zero-quantity deletes.
+- Exercise reversed and repeated prices on each side of snapshots and increments,
+  including a zero quantity at a repeated price. Check the exact normalized
+  output or the expected rejection. Verify that a rejected snapshot preserves
+  both sides and a valid replacement stores both sides in ascending order.
+  Test product-specific snapshot restrictions separately.
+- Check units, scale mismatch, precision loss, overflow and capacity boundaries.
+  Verify that the connector rejects a combined entry count over its message
+  limit even when each side fits the book. Count deletions toward that limit.
+  Include a batch where only the second side fails and a full side where a
+  deletion makes room for an insertion.
+- For live processing and buffered replay, verify that a rejected advancing
+  batch changes neither side, commits no sequence progress and invalidates the
+  cycle. Assert the expected recovery or stop decision. Test covered sequence
+  ranges separately from duplicate prices.
+
 Each product owns offline decoding and synchronization tests beside its modules,
 with recorded or synthetic inputs under `tests/fixtures/binance/{spot,usdm}/`.
 Document the selected feed and its synchronization rules against official Binance

@@ -14,6 +14,7 @@ requirements describe the acceptance target rather than completed capabilities.
 | [Design and scope](design.md) | Concise project boundaries and design decisions |
 | [Low-latency design walkthrough](low-latency-design.md) | Visitor overview of implemented mechanisms, evidence, tradeoffs, and planned architecture |
 | [Architecture](architecture.md) | System context diagram, scope boundaries, module responsibilities, data flow, and initial interfaces |
+| [L2 market data contract](market-data-contract.md) | Shared snapshot and increment rules, venue normalization and rejection behavior |
 | [Production engineering](engineering.md) | Single-writer ownership, implementation rules, string/allocation/CPU/syscall requirements |
 | [Latency requirements](latency.md) | Day 0 operating contract, type/crate evaluation, timing boundaries, workloads, budgets, and regression policy |
 | [Testing and performance](testing.md) | Executable correctness evidence, benchmark/profile workflow, fixtures, and implementation gates |

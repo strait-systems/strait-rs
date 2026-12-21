@@ -91,6 +91,7 @@ Start with [design and scope](docs/design.md), then [architecture](docs/architec
 The [documentation guide](docs/README.md) explains where each requirement belongs.
 
 - [Production engineering](docs/engineering.md): single writer, resource costs, and implementation contracts
+- [L2 market data contract](docs/market-data-contract.md) defines the inputs each venue supplies to the shared book.
 - [Latency requirements](docs/latency.md): types, dependencies, operating budgets, and measurement definitions
 - [Testing and performance](docs/testing.md): correctness evidence, benchmarks, and profiling workflow
 - [Connections](docs/connections.md): lifecycle, continuity, freshness, and aggregate capacity
