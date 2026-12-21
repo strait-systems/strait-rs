@@ -17,6 +17,8 @@ requirements describe the acceptance target rather than completed capabilities.
 | [Production engineering](engineering.md) | Single-writer ownership, implementation rules, string/allocation/CPU/syscall requirements |
 | [Latency requirements](latency.md) | Day 0 operating contract, type/crate evaluation, timing boundaries, workloads, budgets, and regression policy |
 | [Testing and performance](testing.md) | Executable correctness evidence, benchmark/profile workflow, fixtures, and implementation gates |
+| [Bytes payload](bytes-payload.md) | Immutable payload ownership, retained-memory accounting, migration tests and measurements |
+| [Session foundations](session-foundations.md) | Implemented single-attempt lifecycle/queue/watchdog primitives, initial measurements, and integration gaps |
 | [Connections](connections.md) | Connection lifecycle, backoff/jitter, sequence continuity, stale detection, and aggregate capacity |
 | [Security and resilience](security.md) | Untrusted input, task supervision, supply chain, and security verification |
 | [Roadmap](roadmap.md) | Implementation phases and milestone acceptance |
