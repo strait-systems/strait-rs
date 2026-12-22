@@ -2,7 +2,7 @@
 
 Public market data is untrusted input. Production safety includes preventing false
 books, silent stale output, CPU/memory exhaustion, and compromised builds. Apply this
-contract alongside [production engineering](engineering.md) and [testing](testing.md).
+contract alongside [production engineering](guidelines.md) and [testing](testing.md).
 Spot has a bounded SBE protocol reader with offline tests and mutation smoke coverage.
 Transport is not implemented; no security certification is claimed.
 
@@ -63,7 +63,7 @@ and mandatory human review for `AGENTS.md`, `CLAUDE.md`, `skills/`, `.agents/`, 
 and contract docs. These remote protections require repository-admin setup and are
 not created by local files. Do not treat same-repository authorship as a sandbox.
 
-Follow [branch protection setup](maintainers/branch-protection.md) to require PR updates for
+Follow [branch protection setup](../../.github/branch-protection.md) to require PR updates for
 `dev` and `main` and enforce same-repository `dev` as the only PR source for `main`.
 The metadata-only source check uses trusted base workflow logic without checkout,
 secrets, or token permissions; its required-check enforcement is configured remotely.
@@ -74,8 +74,8 @@ secrets, or token permissions; its required-check enforcement is configured remo
   bytes, malformed numbers, boundaries, and oversized-input handling. First sync
   implementation includes generated event sequences with independently specified
   acceptance/invalidation behavior. Retain seeds/corpus and minimized regressions.
-- Fuzz smoke runs accompany affected PRs once targets exist; longer campaigns are
-  scheduled. No placeholder fuzz target counts as coverage. Bound work and assert
+- Run fuzz smoke tests on affected PRs once targets exist and schedule longer
+  campaigns. No placeholder fuzz target counts as coverage. Bound work and assert
   no input-driven panic, unsafe access, silent corruption, or unbounded retention.
 - Unsafe/memory-reuse changes document invariants and use applicable dynamic checks.
   Custom atomic publication/reclamation changes need interleaving tests or model
@@ -95,7 +95,15 @@ output, and speed never justifies removing validation.
 AI review findings are advisory evidence. Its CI disposition gate rejects required
 changes, missing required evidence, inconclusive or malformed reports; a successful
 AI review is not a proof of safety. Deterministic tests and dependency checks remain
-separate. Current fuzz/fault/soak harnesses are pending implementation, not passed.
+separate.
+
+Spot has a [deterministic mutation smoke program](../../examples/spot_fuzz_smoke.rs)
+and [generated sequence interval tests](../../tests/spot_protocol.rs).
+The [CI workflow](../../.github/workflows/ci.yml) runs the tests but does not
+explicitly run the smoke program's main function. Run the
+[smoke command](testing.md#offline-spot-sbe) for affected PRs and record the
+result. Coverage-guided fuzzing, transport fault injection and long-running
+soak tests remain outstanding.
 
 ## Connection Failures and Resource Isolation
 

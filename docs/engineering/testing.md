@@ -24,32 +24,16 @@ Tests should cover both normal operation and failure paths.
 
 Where possible, local book state will be verified against known exchange snapshots or expected replay results.
 
-## Performance Philosophy
-
-Low latency, especially p99 and p99.9 tail latency, is a primary acceptance
-criterion. Follow the [latency requirements](latency.md) for timing definitions,
-workloads, numerical budgets, and regression checks. Measurement starts in Phase 1;
-optimization follows evidence without compromising book correctness.
-
-Performance work will be accompanied by reproducible benchmarks describing:
-
-- hardware
-- workload
-- number of instruments
-- message rate
-- benchmark methodology
-- latency distribution
-- throughput
-- allocation behavior
-
-The goal is to make performance characteristics measurable and explainable.
-
 ## Continuous Benchmarking and Profiling
 
 Benchmarking and profiling are part of development from the first implemented
 component through every roadmap phase. Benchmarking establishes whether a change
 meets performance requirements; profiling investigates where time and resources
 are spent. A profile alone does not establish a latency improvement.
+
+Use the [measurement boundaries](latency.md#measurement-boundaries),
+[workload and reporting requirements](latency.md#benchmark-workloads) and
+[regression policy](latency.md#regression-policy) for every comparison.
 
 ### When to Measure
 
@@ -116,7 +100,7 @@ assumed. A missed budget requires a fix or an explicitly reviewed tradeoff.
 
 `criterion` is available for component benchmarks. `benches/spot_sbe.rs` exercises
 the implemented Spot readers; offline probe and smoke commands are documented in
-[Spot SBE](spot-sbe.md). Other component/integrated harnesses remain unimplemented.
+[Spot SBE](#offline-spot-sbe). Other component/integrated harnesses remain unimplemented.
 The integrated harness must provide independent arrivals, per-message/view timing,
 and distributions as specified in [latency requirements](latency.md). Choose CPU,
 allocation, and scheduler profilers appropriate to the platform and question,
@@ -150,7 +134,9 @@ sequence gaps, disconnects, malformed messages, delayed snapshots, queue and
 snapshot-buffer overflow, stale-cycle inputs, and recovery into a new cycle.
 Live feed checks are optional manual checks; CI must not depend on exchange access.
 
-After book integration, replay both products through the same L2 engine and assert
+### Integrated books
+
+In Phase 5, replay both products through the same L2 engine and assert
 expected levels, zero-quantity deletion, exact arithmetic, best bid/ask, and
 `Syncing` / `Live` / `Invalid` transitions. Verify that identical symbols in different
 products route to independent books and that invalidation reaches consumers even
@@ -158,21 +144,35 @@ when prices have not changed. Also test freshness transitions without new depth
 arrivals, stale-but-sequence-valid backlog and catch-up, prolonged inactivity,
 consumer-side view expiry, and count/byte limits including concurrent recovery.
 
-## Performance and Resilience Work
+### Publication under load
 
-Establish baselines while implementing the connectors, then expand measurements
-as the book and routing become available:
+Test the [latest-view contract](../architecture.md#consumer-views-and-validity)
+with two subscribers. Read V1 twice on one handle, publish V2 and V3, then
+verify both handles read V3 immediately and the retained V1 copy is unchanged.
+Subscribe a third consumer after V3 and verify it can read V3 without waiting
+for V4. Race reads with publication using version-specific prices and metadata
+to detect mixed snapshots. Check that startup and publisher loss yield no usable
+prices, including when prices have stayed constant.
 
-- Benchmark decoding, normalization, level updates, and end-to-end latency.
-- Measure throughput, allocations, queue depth, CPU, and memory usage.
-- Compare `BTreeMap`, sorted vectors, and price-indexed storage with reproducible workloads.
-- Inject delayed messages, snapshot delays, consumer stalls, disconnects, and reconnect loops.
-- Use bounded asynchronous queues and measure slow-consumer behavior.
-- Evaluate conflation only for published views, never for book-building increments.
+Pause a consumer while it reads a view and again while it retains the result.
+Drive a bounded burst, then trigger invalidation with a full input queue.
+Verify the writer publishes updates and invalidation without waiting for the
+consumer to resume. Fail the test on a progress timeout. After resumption,
+verify that the consumer rejects expired views and detects publisher loss
+even if the cached value still says `Live`.
+
+Reconnect with the same writer and check that the original handle sees the
+rebuilt view at a higher version. Then replace the writer and verify that old
+handles remain closed while a new subscription reads the replacement view.
+
+Repeat with a slow consumer and an independent observer. Record publication
+latency, skipped view versions and failure-to-invalidation delay. Check the
+full applied sequence separately so skipped views cannot hide lost updates.
+Include snapshot delays, disconnects and reconnect loops in fault runs.
 
 ## Resource-Cost Evidence
 
-Follow the mandatory [string, allocation, CPU, and syscall rules](engineering.md#strings-allocation-cpu-and-syscalls).
+Follow the mandatory [string, allocation, CPU, and syscall rules](guidelines.md#strings-allocation-cpu-and-syscalls).
 For first implementations and affected changes, include these measurements alongside
 latency results. Budget values and exceptions are retained with the reference report.
 
@@ -191,6 +191,9 @@ budgets do not substitute for independent correctness and receipt-to-view tests.
 
 ## Independent Correctness Reference
 
+Compare `BTreeMap`, sorted vectors and price-indexed storage on reproducible
+workloads when evaluating storage choices.
+
 Build a simple test-only reference L2 implementation independently of optimized
 storage, indexing, and update application. Replay the same snapshots and accepted
 actions through both and compare all retained bid/ask levels, exact quantities,
@@ -206,7 +209,7 @@ optimization must pass the relevant differential and failure-path tests.
 
 ## First Implementation and Optimization Gates
 
-Use the [repository review workflows](engineering.md#agent-review-and-evidence)
+Use the [repository review workflows](guidelines.md#agent-review-and-evidence)
 for contract and performance evidence. They supplement executable checks; they
 do not certify production readiness.
 
@@ -230,6 +233,10 @@ is justified under the operating workload.
 
 ## Observability
 
+Keep per-update recording bounded. Collect counters and timing samples locally
+and export them outside the writer. Stall the exporter during a load test and
+verify that updates and invalidation continue.
+
 Track messages received/decoded, sequence gaps, reconnects, resynchronizations,
 last-message timestamps, decoding/synchronization latency, queue residence time,
 receipt-to-publication latency, consumer-observed latency, and queue depth.
@@ -246,8 +253,65 @@ targets. Dependency CI runs advisory/license/source checks independently of AI r
 ## Connection Acceptance
 
 Use the [connection acceptance matrix](connections.md#acceptance-and-observability)
-for deterministic lifecycle/backoff tests, local-server transport tests, continuity
-and stale-data scenarios, connection scaling, mass reconnects, and resource soak
-checks. Record per-connection and aggregate messages/bytes/levels, burst durations,
-failure-detection delay, time to fresh books, and tail latency. Dozens of messages/s
-is one initial workload, not a substitute for aggregate capacity measurements.
+to select scenarios and metrics for each milestone. Report results both per
+connection and across the full workload.
+
+## Offline Spot SBE
+
+Use the [synthetic fixtures and protocol rules](../../tests/fixtures/binance/spot/README.md)
+to check the [decoder](../../src/connector/binance/spot/sbe.rs) and
+[sequence gate](../../src/connector/binance/spot/sync.rs). Run from the repository root.
+
+```sh
+python3 tests/fixtures/binance/spot/generate.py
+cargo test --locked --test spot_protocol
+cargo run --locked --example spot_replay
+cargo run --locked --release --example spot_fuzz_smoke
+# Compare the digest output from the same helper against a retained baseline build.
+cargo run --locked --release --example spot_codec_digest
+cargo bench --locked --bench spot_sbe -- --sample-size 30 --warm-up-time 1 --measurement-time 2
+cargo run --locked --release --example spot_profile -- 1
+```
+
+[The fuzz smoke test](../../examples/spot_fuzz_smoke.rs) mutates every byte through all 256 values in the three small
+fixtures and runs 20,000 fixed-seed random cases up to 8191 bytes, including numeric
+conversions. It is a runnable bounded smoke target, **not coverage-guided libFuzzer**.
+Longer coverage-guided campaigns and minimized real-input regressions are pending.
+
+On macOS, after building the release probe, capture CPU separately from baseline runs:
+
+```sh
+mkdir -p artifacts/spot-sbe
+target/release/examples/spot_profile 6 > artifacts/spot-sbe/profiled-probe.txt &
+spot_probe_pid=$!
+/usr/bin/sample "$spot_probe_pid" 15 -file artifacts/spot-sbe/cpu-sample.txt
+wait "$spot_probe_pid"
+```
+
+### Local decoder comparison
+
+The migration to generated accessors produced these Criterion iteration
+estimates on macOS x86_64 with Rust 1.97.1, default optimized profiles and
+the settings above. Small snapshots and errors regressed. CPU frequency and
+background load were uncontrolled. These measurements exclude live I/O,
+queueing and publication.
+
+| Workload | Starting baseline 1 | Starting baseline 2 | Final full run | Final snapshot repeat |
+| --- | --- | --- | --- | --- |
+| Depth, 3 levels | 65.749 ns | 63.721 ns | 63.782 ns | — |
+| Snapshot, 3 levels | 99.620 ns | 92.504 ns | 137.01 ns | 118.80 ns |
+| Rate-limit error | 70.851 ns | 69.102 ns | 82.781 ns | — |
+| Depth, 128 levels | 1.0036 us | 1.0438 us | 0.94457 us | — |
+| Snapshot, 10,000 levels | 84.466 us | 81.823 us | 75.483 us | 68.812 us |
+
+The small-fixture probe reserved 16 levels in one 512-byte allocation and
+freed it on cleanup. It observed no warmed allocations, reallocations or frees.
+Large-snapshot memory costs remain unmeasured. CPU sampling failed due to
+inspection permissions. Real captures, coverage-guided fuzzing and integrated
+tail latency on reference hardware remain outstanding.
+
+The comparison used a temporary baseline build unavailable in this checkout.
+The commands above reproduce the current workload only. For the original
+experiment history and review notes, use
+`git show e379a7a:docs/spot-sbe-baseline.md` and
+`git show e379a7a:docs/spot-sbe-generated.md`.

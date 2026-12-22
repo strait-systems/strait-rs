@@ -26,6 +26,8 @@ one writer; each instrument still has one mutation authority.
 - Consumers receive immutable compact views or messages. Published views include
   instrument/cycle/version, validity, freshness, and the applicable timing metadata.
   References into mutable book storage must not escape to concurrent consumers.
+  A stalled consumer must never prevent the writer from committing a view or
+  publishing invalidation. Verify [progress under load](testing.md#publication-under-load).
 - Do not use a shared `Arc<Mutex<Book>>` or `Arc<RwLock<Book>>` as the normal
   consumer/mutation interface. Replacing contention with a multi-writer atomic
   structure does not satisfy this ownership contract.
@@ -99,8 +101,9 @@ unbounded pool is accepted as a shortcut to predictable latency.
 
 ### CPU Work and Scheduling
 
-Record CPU time per message and per changed level, per-thread utilization, idle-load
-CPU cost, and sustained operating-rate headroom. Where supported, use cycles,
+Follow the [resource evidence matrix](testing.md#resource-cost-evidence) for
+per-message and per-level CPU costs, utilization, idle load and headroom.
+Where supported, use cycles,
 instructions, branch misses, cache misses, migrations, and context switches to explain
 costs. Counter availability and measurement overhead must be recorded; unsupported
 counters are gaps, not zero values. Process-wide CPU percentage alone is insufficient.
@@ -191,22 +194,21 @@ a chosen crate, or an attractive benchmark in isolation.
 
 ## Agent Review and Evidence
 
-Repository [AGENTS.md](../AGENTS.md) makes contract checks part of coding work.
+Repository [AGENTS.md](../../AGENTS.md) makes contract checks part of coding work.
 Three repository skills provide the repeatable workflows:
 
 - `$strait-contract-review`: inspect a diff against ownership, type, flow, dependency,
   freshness, resource, and correctness contracts; identify required changes.
 - `$strait-performance-check`: run or assess relevant baselines, load tests, and
   profiles; classify budget compliance, regressions, and missing evidence.
-
 - `$strait-security-review`: apply [security and resilience](security.md) for
   protocol inputs, unsafe behavior, dependency supply chain, and CI trust.
 
 Canonical instructions live under `skills/`, with discovery entries in
 `.agents/skills/` for Codex and `.claude/skills/` for Claude Code. Only the Codex
-adapter carries `agents/openai.yaml`; see [shared skill layout](contributing/agent-skills.md).
+adapter carries `agents/openai.yaml`; see [shared skill layout](../../AGENTS.md#shared-skill-sources).
 Agent review is advisory evidence, not proof of correctness. The
-[AI review workflow](maintainers/ai-review.md) has a disposition gate; tests and
+[AI review workflow](../../.github/ai-review.md) has a disposition gate; tests and
 benchmarks provide separate executable checks. Review-only requests do not authorize edits;
 implementation requests include fixing applicable findings within their scope.
 

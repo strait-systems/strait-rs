@@ -7,12 +7,17 @@ predictable low tail latency. Functional completeness alone is insufficient.
 The current repository is a skeleton; never claim production readiness or measured
 performance without evidence. Preserve the initial Binance Spot / USD-M scope.
 
+## Git Workflow
+
+Before planning branches, staging, committing, amending, reorganizing history
+or preparing a PR, read and follow [the Git workflow](CONTRIBUTING.md).
+
 ## Contract Routing
 
-Before code changes, read `docs/engineering.md` and relevant parts of
+Before code changes, read `docs/engineering/guidelines.md` and relevant parts of
 `docs/architecture.md`. For hot-path types, transport, parsing, sequencing, books,
-queues, publication, runtime, or dependencies, also read `docs/latency.md` and the
-applicable measurement/acceptance sections of `docs/testing.md`. `docs/roadmap.md`
+queues, publication, runtime, or dependencies, also read `docs/engineering/latency.md` and the
+applicable measurement/acceptance sections of `docs/engineering/testing.md`. `docs/roadmap.md`
 defines phase deliverables. Docs are the canonical detailed contract: reference
 rather than duplicate them in skills or invent stronger numerical guarantees.
 
@@ -33,15 +38,15 @@ rather than duplicate them in skills or invent stronger numerical guarantees.
   dynamic dispatch, or a dependency as a measured bottleneck without context/data.
   A shared locked mutable book violates ownership regardless of measured speed.
 
-- Apply the mandatory string/allocation/CPU/syscall contract in `docs/engineering.md`.
+- Apply the mandatory string/allocation/CPU/syscall contract in `docs/engineering/guidelines.md`.
   Resolve symbols/labels during setup; avoid repeated string work and unreviewed
   allocation in updates. Include reclamation, transitive crate/runtime kernel work,
   CPU headroom, and explicit measurement gaps in resource evidence.
 
-- Apply `docs/security.md` for untrusted inputs, task supervision, bounded retries,
+- Apply `docs/engineering/security.md` for untrusted inputs, task supervision, bounded retries,
   supply-chain policy, and CI trust boundaries.
 
-- Connection changes also apply `docs/connections.md`: lifecycle/generations,
+- Connection changes also apply `docs/engineering/connections.md`: lifecycle/generations,
   backoff/jitter, product-specific sequences, stale detection, global admission,
   multi-connection isolation, and aggregate load/failure evidence.
 
@@ -79,4 +84,9 @@ instead of silently rewriting the contract to fit an implementation.
 provides Codex discovery and optional `agents/openai.yaml` UI metadata; `.claude/skills/`
 provides Claude Code discovery. Both use relative symlinks to shared sources.
 `CLAUDE.md` imports this file; do not maintain a separate Claude ruleset.
-See `docs/contributing/agent-skills.md` for invocation, layout, and symlink compatibility.
+
+Edit only the canonical sources. Invoke a skill by name with a dollar prefix in
+Codex or a slash in Claude Code. If symlink discovery fails, read the canonical
+file directly. Commit relative links with their targets and verify the layout
+with `python3 -B .github/scripts/check-skill-layout.py`. Check discovery separately
+in a fresh session, especially on systems that check out symlinks as plain text.

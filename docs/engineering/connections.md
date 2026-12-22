@@ -15,12 +15,17 @@ subscribing, synchronizing, streaming, reconnect waiting, stopping, and stopped.
 A connected socket does not imply an acknowledged subscription, synchronized book,
 or fresh data. Separate connection health from per-instrument validity/freshness.
 
-Each connection has one supervised lifecycle owner and one serialized outbound write
-path for subscription, heartbeat, and close messages. Readers deliver inputs to the
-instrument's single writer; they never mutate book/sequence state. A manager owns
-connection registry/admission/retry scheduling, not book mutations. Give connections
-and instrument synchronization cycles independent generation identifiers and reject
-late reads, acknowledgements, snapshots, and timers from old generations.
+The connection manager owns the registry, shared admission and venue-wide
+budgets. Each supervisor owns one connection's lifecycle, including deadlines,
+generation allocation and retry scheduling. It decides whether and when to
+retry, then obtains admission before starting the attempt. A shared budget can
+delay or deny that attempt even when local backoff has expired.
+
+Each connection serializes outbound subscriptions, heartbeats and close messages.
+Readers deliver ordered inputs. Session control propagates failure and cancellation
+independently of the data queue. Only the instrument writer advances the sync
+cycle and mutates the book. Reject late reads, acknowledgements, snapshots and
+timers using the applicable connection generation and instrument cycle.
 
 Configure bounded DNS/connect/TLS/handshake, subscription, snapshot, idle/liveness,
 and close/shutdown deadlines as applicable. Handle clean close, abrupt EOF, resets,
@@ -107,18 +112,24 @@ Batch/control limits and async queues must preserve order and no-silent-drop del
 ## Acceptance and Observability
 
 Use fake clocks/RNGs for deterministic state/backoff tests and local controllable
-servers for transport integration; CI never relies on a live exchange. Include:
+servers for transport integration. CI never relies on a live exchange.
+The [roadmap](../roadmap.md) assigns these checks to successive milestones.
+Run each applicable check when the capability lands and retain it thereafter.
 
-- Clean/abrupt disconnect, failed dial/TLS/subscription, blackhole, missed heartbeat,
-  delayed frames, failed snapshots, and cancellation at every lifecycle stage.
-- Backoff cap/range and overflow, independent schedules, stability-based reset,
-  server cooldowns, retry exhaustion, and global limits under mass reconnects.
-- Snapshot races, duplicate/out-of-order/gapped updates, stale generation inputs,
-  reused symbols across products, and multiplexed instrument isolation.
-- Initial dozens-of-messages/s cases, larger sustained/burst workloads, connection
-  count scaling, a noisy neighbor, slow consumers, and simultaneous recovery.
-- Soak tests for task/socket/timer/memory plateaus and repeated reconnects, with
-  no stale output labeled fresh and no lost increments counted as successful work.
+- **Phase 4, single connection.** Cover clean and abrupt disconnects, failed
+  dial/TLS/subscription, blackholes, missed heartbeats, delayed frames, failed
+  snapshots and cancellation at every stage. Test snapshot races, duplicates,
+  out-of-order inputs, gaps and stale generations. Check backoff bounds and
+  overflow, cooldowns, retry exhaustion, admission denial and stability-based reset.
+- **Phase 5, integrated books.** Verify invalidation and time to fresh views
+  after recovery. Exercise quiet feeds, backlog and slow consumers under the
+  initial dozens-of-messages/s case and larger sustained and burst workloads.
+- **Phase 6, multiple instruments and connections.** Scale connection counts.
+  Test reused symbols across products, multiplexed isolation, noisy neighbors,
+  independent retry schedules and global limits during simultaneous reconnects.
+- **Phase 7, sustained operation.** Verify task, socket, timer and memory plateaus
+  across repeated reconnects and injected faults. No stale output may be labeled
+  fresh and no lost increment may count as successful work at any phase.
 
 Report connected/connecting/backoff counts, subscription health, heartbeat/depth
 ages, queue age/depth, retry causes/delays, gaps, stale transitions, invalidations,

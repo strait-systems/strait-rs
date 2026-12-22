@@ -1,44 +1,29 @@
-# Documentation Guide
+# Strait documentation
 
-For a quick introduction to the implemented low-latency mechanisms and their evidence,
-start with the [design walkthrough](low-latency-design.md).
-Read [design and scope](design.md) for project direction, then [architecture](architecture.md)
-for modules and data flow. Before implementing a component, read its applicable
-contracts below. The repository has an offline Spot protocol core; broader pipeline
-requirements describe the acceptance target rather than completed capabilities.
+Strait covers public market data and local L2 books, starting with Binance Spot
+and USDⓈ-M perpetual futures on `BTCUSDT`. Each product owns its protocol and
+recovery rules. Each instrument has one writer for book updates and publication.
+Order entry, private accounts, strategies and risk management are outside scope.
 
-## Design and Engineering
+## Start here
 
-| Document | Owns |
+- **Run the current code.** [Replay Spot fixtures](engineering/testing.md#offline-spot-sbe)
+  and check the limits of the local measurements.
+- **Understand the design.** [Architecture](architecture.md) maps the proposed
+  data flow, state ownership and worker lifecycle to Rust modules.
+- **Plan a contribution.** The [roadmap](roadmap.md) tracks the remaining work,
+  including live connections, recovery and shared book integration.
+
+## Engineering requirements
+
+| When working on | Read |
 | --- | --- |
-| [Design and scope](design.md) | Concise project boundaries and design decisions |
-| [Low-latency design walkthrough](low-latency-design.md) | Visitor overview of implemented mechanisms, evidence, tradeoffs, and planned architecture |
-| [Architecture](architecture.md) | System context diagram, scope boundaries, module responsibilities, data flow, and initial interfaces |
-| [Production engineering](engineering.md) | Single-writer ownership, implementation rules, string/allocation/CPU/syscall requirements |
-| [Latency requirements](latency.md) | Day 0 operating contract, type/crate evaluation, timing boundaries, workloads, budgets, and regression policy |
-| [Testing and performance](testing.md) | Executable correctness evidence, benchmark/profile workflow, fixtures, and implementation gates |
-| [Connections](connections.md) | Connection lifecycle, backoff/jitter, sequence continuity, stale detection, and aggregate capacity |
-| [Security and resilience](security.md) | Untrusted input, task supervision, supply chain, and security verification |
-| [Roadmap](roadmap.md) | Implementation phases and milestone acceptance |
-| [Spot SBE](spot-sbe.md) | Selected feed/schemas, implemented protocol-core scope, replay and evidence |
+| State ownership, resource use and implementation rules | [Engineering](engineering/guidelines.md) |
+| Types, dependencies, timing boundaries, freshness and load budgets | [Latency](engineering/latency.md) |
+| Fixtures, correctness checks, benchmarks and profiling | [Testing](engineering/testing.md) |
+| Connection lifecycle, sequence continuity, retries and capacity | [Connections](engineering/connections.md) |
+| Untrusted inputs, task supervision, dependencies and CI trust | [Security](engineering/security.md) |
 
-Keep detailed requirements in their owning document. Other documents summarize and
-link to them; skill instructions apply these contracts rather than maintain copies.
-Architecture can specify an initial interface while the engineering contract states
-the invariant that every implementation of it must preserve.
+## Repository workflow
 
-## Contributor Tooling
-
-[Shared agent skills](contributing/agent-skills.md) explains the portable skill
-sources, Codex/Claude discovery, invocation, and layout validation. Agent routing
-is defined in [AGENTS.md](../AGENTS.md).
-
-## Maintainer Setup
-
-- [AI review](maintainers/ai-review.md): credentials, opt-in switch, PR eligibility,
-  report publication, and review disposition.
-- [Branch protection](maintainers/branch-protection.md): remote rulesets, required
-  checks, and the feature → `dev` → `main` PR flow.
-
-These setup guides are for repository maintainers. Remote GitHub settings are not
-activated by documentation or local workflow validation alone.
+See [Contributing](../CONTRIBUTING.md) for branches, checks and reviews.

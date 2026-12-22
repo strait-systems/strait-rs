@@ -6,8 +6,8 @@ market data and making the resulting valid book view usable by a consumer, with
 particular attention to p99 and p99.9 under sustained and burst load.
 
 The project has a partial Spot protocol core and local decoder microbenchmarks.
-No integrated latency results or numerical guarantees exist yet. Measurement begins with connector implementation;
-initial numerical budgets are agreed after integrated baselines, before expanding
+No integrated latency results or numerical guarantees exist yet. Measurement begins with the first hot-path implementation.
+Initial numerical budgets are agreed after integrated baselines, before expanding
 to multiple instruments. Budgets must state hardware, workload, and operating load.
 
 ## Day 0 Operating Contract
@@ -19,8 +19,8 @@ owner and milestone for resolution; pending values are not acceptance guarantees
 | Contract | Required record | Resolution gate |
 | --- | --- | --- |
 | Reference environment | OS, CPU architecture/model, memory, runtime workers/task layout, Rust toolchain, build profile and compiler flags | Select before the first baseline; record actual settings with each run |
-| Workload | Per-product sustained/offered message rate, levels per update, maintained depth, instrument count, burst rate/duration, fixture or seed | Initial cases before Phase 1 benchmarks; refine from representative feed data |
-| Latency and freshness | Measurement boundaries, queue-age and feed-inactivity policies, numerical tail-latency budgets | Semantics in Phase 0; configured freshness limits before integrated publication; measured budgets in Phase 2 |
+| Workload | Per-product sustained/offered message rate, levels per update, maintained depth, instrument count, burst rate/duration, fixture or seed | Initial cases before the first relevant benchmark. Refine from representative feed data |
+| Latency and freshness | Measurement boundaries, queue-age and feed-inactivity policies, numerical tail-latency budgets | Semantics in Phase 0; configured freshness limits before integrated publication; measured budgets in Phase 5 |
 | Resource limits | Message/snapshot bytes, update levels, queue/buffer counts and retained bytes, maintained book size, concurrent recovery tasks | Policies in Phase 0; enforced values with each component |
 | Evidence | Runnable benchmark, correctness fixtures, profile commands, retained baseline and comparison report | Accompany the first hot-path implementation and relevant changes |
 
@@ -73,7 +73,7 @@ Include boundary, over-limit, and concurrent-recovery workloads in validation.
 
 ## Type Design
 
-Apply the mandatory [string, allocation, CPU, and syscall rules](engineering.md#strings-allocation-cpu-and-syscalls)
+Apply the mandatory [string, allocation, CPU, and syscall rules](guidelines.md#strings-allocation-cpu-and-syscalls)
 and retain [resource-cost evidence](testing.md#resource-cost-evidence) with latency baselines.
 
 Shared domain types and product wire types must be reviewed for their effect on
@@ -132,18 +132,23 @@ assuming a crate's popularity or throughput claims establish suitable tail laten
   Dependency upgrades affecting the hot path require before/after measurements
   once a baseline exists, even when the public API remains unchanged.
 
-The current manifest is a starting set, not a validated low-latency selection:
-`tokio`, `tokio-tungstenite`, and `futures-util` serve asynchronous transport;
-`serde`/`serde_json` serve decoding; `reqwest` serves REST snapshot acquisition;
-`tracing` serves instrumentation. `criterion` and `tracing-subscriber` are development
-dependencies. Benchmark these configured paths as implementation lands; an HTTP
-snapshot client is outside steady-state updates but can still contend for runtime
-and CPU resources during recovery. Stage microbenchmarks must be complemented by
-integrated queueing and consumer-delivery measurements.
+The [manifest](../../Cargo.toml) includes dependencies for both current and
+planned paths. The offline Spot core uses generated `spot_stream` accessors for
+[depth](../../src/connector/binance/spot/depth.rs) and `spot_sbe` for
+[snapshot responses](../../src/connector/binance/spot/snapshot.rs).
+`serde` and `serde_json` serialize [snapshot requests](../../src/connector/binance/spot/websocket.rs).
+
+Planned paths include Tokio, `tokio-tungstenite` and `futures-util` for transport,
+`reqwest` for USD-M REST snapshots and `tracing` for instrumentation.
+`criterion` and `tracing-subscriber` are development dependencies. Measure
+configured paths as they land, including recovery contention for CPU and runtime
+resources and the effect on queueing and consumer delivery.
 
 ## Measurement Boundaries
 
-Use a monotonic clock for durations within the process. Define these timestamps:
+Use monotonic time for local durations, deadlines and freshness. Keep venue UTC
+timestamps separate. Pass time explicitly to retry and freshness decisions so
+tests can advance time without sleeping or waiting for a new message.
 
 | Timestamp | Boundary |
 | --- | --- |
@@ -165,8 +170,11 @@ reported separately as feed age, but must not be subtracted from a local monoton
 clock or presented as measured one-way network latency without clock alignment.
 Document any transport/frame assembly timing available in a particular benchmark.
 
-Correlate timing with message identifiers and view versions. The `watch` interface
-may conflate views: report how many versions were published, observed, and skipped.
+Correlate messages with instrument, cycle and view version. For each consumer,
+record the first observation of each version as `t_observe`. Repeated reads of
+the same version contribute no additional delivery samples. Report polling
+cadence and counts of published, observed and skipped versions over the same
+subscription interval.
 Consumer-observed percentiles cover observed versions only; pair them with
 receipt-to-publication distributions for every accepted live update to prevent
 conflation from hiding slow processing. Discarded duplicates and recovery inputs
@@ -216,7 +224,7 @@ Benchmarking and profiling continue throughout development. Follow the
 [measurement workflow and evaluation criteria](testing.md#continuous-benchmarking-and-profiling)
 for baselines, targeted profiles, repeated comparisons, and review evidence.
 
-Retain baselines from Phase 1 and integrated budgets from Phase 2. Changes to
+Retain baselines from the first component measurements and integrated budgets from Phase 5. Changes to
 transport, decoding, numeric conversion, book storage, routing, queues, or publication
 must provide relevant before/after latency results on the same workload and machine.
 

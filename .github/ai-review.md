@@ -52,6 +52,6 @@ Existing tests/benchmark builds remain executable CI checks. Live Actions execut
 requires the configured repository secret/variable and is not validated locally.
 
 Security, supervision, fuzzing, and soak requirements are defined in
-[security and resilience](../security.md). Repository-admin branch/ruleset protection
+[security and resilience](../docs/engineering/security.md). Repository-admin branch/ruleset protection
 and policy-file review remain required remote setup steps.
 
