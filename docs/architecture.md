@@ -12,7 +12,7 @@ Only the public market-data portion belongs to the current repository scope;
 strategies, OMS, private account streams, order execution, risk control, Kafka,
 and databases are external integration concepts, not implemented capabilities or
 additional roadmap commitments. The initial Binance Spot / USD-M scope remains
-unchanged; see the [roadmap](roadmap.md) and [implemented Spot core](spot-sbe.md).
+unchanged; see the [roadmap](roadmap.md) and [implemented Spot core](../tests/fixtures/binance/spot/README.md#offline-protocol).
 
 [![Proposed system architecture: exchange connections, instrument writers, latest market views, strategies, account owner, risk checks, and persistence](architecture.svg)](architecture.svg)
 
@@ -48,74 +48,58 @@ contracts still apply. The diagram does not establish latency or readiness evide
 
 ### Connections
 
-Connection Manager denotes a logical connection-management subsystem. Individual
-supervisors own actual connection lifecycles; readers and senders exchange data
-directly with the venue rather than through a central forwarding task. Shared
-management coordinates registry, admission, subscription and request budgets, and
-shutdown. A multiplexed socket has one lifecycle owner, not one supervisor per
-symbol or business arrow. Snapshot/query HTTP clients may instead use bounded
-connection pools and request scheduling. Initial Spot snapshots use a separate
-WebSocket API SBE session; USD-M snapshots use REST.
+The connection manager coordinates admission, shared budgets and shutdown.
+One supervisor owns each socket, including a multiplexed socket. Readers and
+senders exchange traffic directly with the venue. Spot snapshots use a separate
+WebSocket API SBE session. USD-M uses REST with bounded request scheduling.
 
 The diagram's query request/result arrows describe a logical API operation.
 A request client may receive responses itself or share a response reader/handler;
 request correlation and a single serialized outbound path must be explicit.
 Detailed lifecycle, generation isolation, and aggregate capacity requirements live
-in the [connection contract](connections.md).
+in the [connection contract](engineering/connections.md).
 
 ### External OMS, Risk, and Persistence
 
-These responsibilities explain the surrounding system, without prescribing new
-Strait modules or dependencies:
-
-- Strategies submit account-routed order intents. An intent can carry strategy
-  instance, code/configuration version, decision time, relevant market-view
-  references, and key signal/reason fields; a separate strategy-decision store
-  is optional. View references alone cannot reproduce decisions without retained
-  corresponding inputs.
-- The OMS Account Owner consumes intents and is the sole writer of account,
-  active-order, reservation, and reconciliation state. It calls risk checks and
-  reserves funds on approval within the same ordered operation. Risk Control
-  supplies rules and decisions, rather than maintaining another mutable copy of
-  account balances. Available funds and worst-case exposure include outstanding
-  commitments; Spot and USD-M require distinct asset/margin semantics.
-- Approved commands pass through a bounded execution queue to the Execution
-  Sender. Send results, private-stream events, and query results return as
-  correlated account inputs. The owner applies deduplication and reconciliation;
-  pending cancellation or unknown send outcome does not alone release reservations.
-- The Account Owner emits accepted business facts, including intents and risk
-  decisions, into a bounded persistence queue. Persistence workers publish to
-  Kafka; database consumers apply events idempotently. The database boxes denote
-  intents, risk decisions, order events/current state, fills, account ledger, and
-  reconciliation records. Correlation IDs and account event sequences preserve
-  traceability; queue arrival alone does not establish business causality.
-- Persistence is asynchronous in this overview. An in-memory queue has a crash-loss
-  window, and Kafka delivery/durability depends on the selected configuration.
-  If execution requires durable audit evidence first, persistence acknowledgement
-  must gate order release in the OMS state machine. Queue limits, backpressure,
-  and storage-failure policy must be specified before implementation.
-- Market-data recording is a separate output. Specify whether it retains raw
-  inputs/snapshots, accepted book actions, or published views: these support
-  different replay guarantees. Latest BBO views cannot reconstruct a full book.
-  Recording must not introduce blocking storage I/O into the instrument writer.
+Strategies consume immutable market views. Account state, order routing, risk
+decisions and durable storage belong to the external systems in the diagram.
+Recording must keep blocking storage I/O off the writer. A recording of latest
+best prices alone cannot reconstruct a full book for replay.
 
 ## Source Layout
 
 Most modules are placeholders. The Spot protocol core implements decoding and a pure
-sequence gate; see [its exact scope](spot-sbe.md). The following layout describes
-the target architecture, not an implemented network pipeline.
+sequence gate; see [its exact scope](../tests/fixtures/binance/spot/README.md#offline-protocol). The following layout describes
+the initial Binance scope. Runtime and session modules currently declare
+boundaries only. Product connectors define their own readers, writers, and
+supervisors as those capabilities land.
 
 ```text
 src/
 ├── lib.rs
 ├── market_data.rs              # Shared identity, numeric types, and book actions
+├── market_data/
+│   └── numeric.rs              # Exact prices, quantities, scales, and levels
+├── runtime.rs                  # Dedicated worker lifecycle and placement
+├── runtime/
+│   ├── worker.rs
+│   ├── affinity.rs
+│   ├── numa.rs
+│   └── memory.rs
 ├── connector.rs
 ├── connector/
+│   ├── session.rs              # Bounded delivery and worker coordination
+│   ├── session/
+│   │   ├── queue.rs
+│   │   ├── control.rs
+│   │   ├── buffer.rs
+│   │   └── execution.rs
 │   ├── binance.rs              # Binance product namespace
 │   └── binance/
 │       ├── spot.rs
 │       ├── spot/
 │       │   ├── websocket.rs
+│       │   ├── sbe.rs
 │       │   ├── depth.rs
 │       │   ├── snapshot.rs
 │       │   └── sync.rs
@@ -138,17 +122,30 @@ docs/
 
 ## Responsibilities
 
-- `market_data`: instrument identity including venue, product, and venue symbol;
-  exact prices/quantities with explicit units; snapshots, absolute level updates,
-  validity, freshness, and timing metadata. Spot `BTCUSDT` and USDⓈ-M `BTCUSDT` are distinct identities.
-- `connector::binance::spot`: Spot transport, wire decoding, WebSocket API SBE snapshots,
-  sequence validation, synchronization, and recovery.
-- `connector::binance::usdm`: USDⓈ-M perpetual transport, wire decoding, REST
-  snapshots, sequence validation, synchronization, and recovery.
-- `book::l2`: exchange-independent level storage, snapshot replacement,
-  zero-quantity deletion, and best bid/ask queries; no network I/O or sequence rules.
+The table describes logical roles. A role can span several modules or share a
+worker with other roles.
 
-Raw payloads, endpoints, subscriptions, sequence identifiers, synchronization
+| Component | Owns | Boundary |
+| --- | --- | --- |
+| `runtime` | Worker startup, placement verification, exit reporting and join | The caller assigns roles. NUMA and memory policies are optional. |
+| `connector::session` | Bounded delivery, buffer handoff, readiness, cancellation and failure signals | Reports overflow independently of the queue. Product code decides recovery. |
+| Connection manager | Connection registry, shared admission, rate limits and retry budgets | Grants capacity across connections. |
+| Connection supervisor | One connection's generation, deadlines, retry decisions and backoff | Each attempt needs admission. The supervisor never mutates books. |
+| Reader | Receipt timestamps and ordered delivery of complete inputs | Hands inputs to the writer without advancing sequence state. |
+| Snapshot client | Request correlation and product-specific snapshot I/O | Returns tagged results for writer validation. |
+| Instrument writer | Sequence gate, sync cycle, recovery buffer, book instance and ordered publication | Sole mutation authority for its instrument. |
+| `book::l2` | Level storage, snapshot replacement, absolute updates, deletion and best prices | Enforces storage invariants independently of protocol sequencing. |
+| `market_data` | Shared identity, exact values, units, actions and view metadata | Spot and USDⓈ-M BTCUSDT have distinct identities. |
+
+The Spot and USDⓈ-M connectors each define their own decoding, synchronization
+and recovery rules.
+
+Product connectors compose session endpoints. Session coordination can use
+runtime workers without fixing the number of readers or writers per connection.
+The runtime has no dependency on connectors. For example, the queue detects
+overflow, session control reports it, and the product decides how to recover.
+
+Raw payload formats, endpoints, subscriptions, sequence identifiers, synchronization
 state, and recovery cycle identifiers stay inside each product connector.
 Do not introduce a universal connector trait or shared Binance synchronizer before
 both implementations validate a useful common boundary. Extract transport helpers
@@ -157,14 +154,20 @@ only when actual duplication appears; product protocol rules remain separate.
 ## Data Flow
 
 ```text
-Product WebSocket → product decoding → product synchronization/sequence validation
-                                             ↑
-                                  Product-specific snapshot request
-                                             ↓
-                                  Ordered shared book actions
-                                             ↓
-                                  Shared L2 engine → consumer view
+Depth reader ── bounded FIFO ──────────► Instrument writer
+Snapshot worker ── correlated result ──►   decode and validate sequence
+                                           apply ordered L2 actions
+                                           commit progress and publish
+                                                      │
+                                                      ▼
+                                             Latest immutable view
 ```
+
+The writer requests a snapshot through the product connector and continues
+processing bounded input while the request is outstanding. The snapshot worker
+correlates the response with the request. The writer checks that the result
+still belongs to the active instrument, depth connection generation, and sync
+cycle before using it.
 
 The pipeline runs independently per product/instrument. Instrument routing becomes
 a shared responsibility in the multi-instrument phase. OKX modules and fixtures
@@ -172,7 +175,7 @@ will be introduced when multi-exchange work begins.
 
 ## Latency Constraints
 
-The architecture must support the [latency requirements](latency.md), including
+The architecture must support the [latency requirements](engineering/latency.md), including
 type representation, ownership, and dependency selection as well as timing.
 These are implementation requirements, not claims about the partial protocol core.
 
@@ -194,13 +197,13 @@ These are implementation requirements, not claims about the partial protocol cor
 - Publish validity changes promptly. A slow consumer must not stall book updates;
   consumer scheduling delay remains visible in receipt-to-view measurements.
 
-The first implementation uses the existing single-owner task and bounded queue
-contract. Alternatives such as an integrated reader/owner or different publication
-mechanisms require measured latency benefits and equivalent correctness/recovery.
+The initial design pairs a single owner with a bounded input queue. Changing
+that topology or replacing an established publication mechanism requires measured
+latency benefits and equivalent correctness and recovery coverage.
 
 ## Single-Writer Contract
 
-The [production engineering contract](engineering.md#single-writer-is-the-default-ownership-model)
+The [production engineering contract](engineering/guidelines.md#single-writer-is-the-default-ownership-model)
 defines one mutation authority per instrument, including recovery, immutable consumer
 views, and gates for changing the model. A task is a logical owner; dedicated threads
 or shared mutable books are not implied.
@@ -210,40 +213,101 @@ or shared mutable books are not implied.
 Both product implementations follow these contracts. They are design requirements
 for the upcoming implementation, not currently implemented capabilities. During
 parallel connector development, synchronization is tested through deterministic
-inputs and emitted actions; shared book integration follows in Phase 2.
+inputs and emitted actions. Phase 3 tests the book independently. Phase 5
+integrates it with both connectors.
 
-#### Book Ownership
+### Instrument Identity and Metadata
 
-A single market data task exclusively owns and mutates the local L2 book, sequence
-state, and synchronization buffer. Other tasks provide inputs through messages;
-they do not directly mutate the book. The initial implementation does not require
-shared locks around book state.
+During setup the product connector validates the venue, product and symbol,
+then resolves that identity to a compact ID. Spot and USDⓈ-M BTCUSDT must
+resolve to different IDs. Keep the original symbol, quantity unit, price and
+quantity scales, and applicable tick and step sizes with the instrument.
+If new metadata changes the meaning of stored levels, invalidate the view
+and rebuild under the new metadata. Never reinterpret existing integer values.
 
-```text
-WebSocket reader ── bounded queue ──► Market data task
-Snapshot input (REST or WS API) ──►     ├─ Synchronization state machine
-                                        ├─ Local L2 book
-                                        └─ Consumer view publication
-```
+### Book Ownership
 
-#### Incremental Delivery and Recovery
+The instrument writer is the market data task. It owns the product sequence
+gate, recovery buffer, and L2 book. For each accepted batch it validates the
+input, applies the book actions, acknowledges successful application to the
+gate, and publishes in that order. Failed application invalidates the book.
+The writer cannot advance the applied sequence or publish a live view for a
+failed batch.
+
+| State | Owner | When it changes |
+| --- | --- | --- |
+| Connection generation | Connection supervisor | Allocate a distinct identity for each new connection attempt. |
+| Instrument sync cycle | Instrument writer | Begin a new cycle on rebuild, even if the socket stays open. |
+| Snapshot request ID | Snapshot client | Associate each request with its originating generation and cycle until completion or cancellation. |
+| Applied sequence and levels | Instrument writer | Commit only after successful alignment or a validated update. |
+| View version, validity, and freshness | Instrument writer | Publish ordered changes, including changes without a price update. |
+
+The supervisor supplies the connection identity on each connection attempt.
+The writer starts a rebuild as one operation that retires the previous cycle,
+clears its buffered inputs, and establishes the new cycle before requesting a
+snapshot. Callers never update individual fields of a running writer.
+
+### Resource Ownership and Lifetimes
+
+A connection attempt owns its socket and outstanding I/O. The session owns
+delivery queues and buffers until their users release them. On a depth feed
+reconnect, retire the old inputs and join the old producers before activating
+replacements. Keep the instrument writer and its subscription handles alive.
+The writer clears recovery state and rebuilds its book in a new cycle.
+
+### Startup and Configuration
+
+Before admitting traffic, validate endpoints, instrument metadata, deadlines,
+retry limits and queue and book capacities against the configured resource
+budgets. Reject invalid settings before starting dependent work. If resource
+allocation or required placement fails during startup, stop and join any
+workers already started.
+
+### Worker Lifecycle
+
+Reader and writer roles may run as tasks or on dedicated workers. The runtime
+provides thread startup and join operations. The supervisor retains handles
+for the workers it starts until they join. The following steps cover full
+session startup and shutdown. A reconnect replaces only the affected producers.
+
+1. **Start.** Create bounded endpoints and a failure path independent of the
+   data queue. Wait for required worker initialization under a startup deadline
+   before admitting traffic. A ready worker can still have a syncing book.
+2. **Run.** Observe worker exits, cancellation, and deadlines even when the
+   depth queue is full or idle. A panic, unexpected exit, or partial startup
+   failure enters the same supervised shutdown path.
+3. **Stop.** Retire affected inputs and have the writer publish `Invalid`.
+   If the writer has exited, consumers must treat loss of the publisher as
+   unusable immediately, even if the cached view still says `Live`. Stop
+   producers and cancel remaining session work, including pending requests.
+4. **Join.** Collect worker outcomes and release resources. On a shutdown
+   timeout, report failure, retain ownership of outstanding handles, and block
+   replacement until cleanup completes. Dropping an owner or requesting
+   cancellation alone does not establish that a worker has exited.
+
+Apply the [shutdown contract](engineering/security.md#supervision-cancellation-and-recovery)
+to every worker started, including when a later worker fails to start.
+
+### Incremental Delivery and Recovery
 
 Both the incoming depth queue and the buffer used while awaiting a snapshot have
 explicit item-count and retained-byte limits. Message/snapshot sizes, level counts,
 book storage, and concurrent recovery work also have configured limits; see
-[memory and input limits](latency.md#memory-and-input-limits).
+[memory and input limits](engineering/latency.md#memory-and-input-limits).
 Incremental updates must never be silently dropped.
-A sequence gap or either buffer overflowing invalidates the book and starts a
-new synchronization cycle. The socket-restart path below applies when required by
-the feed; multiplexed connections use instrument-scoped recovery where permitted
-by the [connection contract](connections.md#multiple-connections-and-traffic):
+A sequence gap or overflow invalidates every book whose continuity is uncertain.
+When the feed permits isolated recovery, the affected writer publishes `Invalid`,
+starts a new cycle on the same connection, and resynchronizes while unaffected
+instruments continue. If loss cannot be isolated or the socket fails, invalidate
+all dependent books. Follow the [connection contract](engineering/connections.md#multiple-connections-and-traffic)
+for admission and retry limits when restarting the socket.
 
 ```text
 Publish Invalid
     ↓
-Stop the old connection and clear its pending inputs and synchronization buffer
+Retire old inputs, stop and join old producers, clear recovery state
     ↓
-Establish a new connection
+Establish a new connection generation and begin a new sync cycle
     ↓
 Obtain a fresh snapshot using the product protocol and synchronize updates
     ↓
@@ -259,44 +323,65 @@ other asynchronous inputs are associated with that identifier, so late results
 from an earlier cycle cannot be applied to the current book. Capacity limits are
 configuration values to be tuned through measurement.
 
-#### Synchronization Without Network I/O
+### Synchronization Without Network I/O
 
 The synchronization state machines in `src/connector/binance/{spot,usdm}/sync.rs`
 perform no network I/O. Each maintains product-specific synchronization and sequence
 state, accepts snapshots, depth updates, and failure inputs, and returns actions
 such as replacing the book, applying an update, or requiring resynchronization.
-The shared book is integrated in Phase 2 and owned by the same market data task.
+The shared book is integrated in Phase 5 and owned by the same market data task.
 A transition to live requires both successful synchronization and successful
 application of the corresponding book actions.
 
-The surrounding asynchronous task obtains snapshots as required by the product, performs connection
-management, timeout handling, and consumer publication. Tests can drive state
+The supervisor manages connection deadlines and retries. Snapshot workers perform
+I/O and return results to the writer, which alone publishes views. Tests can drive state
 transitions with recorded or synthetic inputs without a live exchange connection
 or an asynchronous runtime. They must cover snapshot alignment, sequence
 continuity, overflow, invalidation, and recovery into a new synchronization cycle.
 
-#### Consumer Views and Validity
+### Subscription Lifecycle
 
-The first consumer interface publishes the latest book view, initially best bid
-and ask, through `tokio::sync::watch`. Every published view carries a validity
-state: `Syncing`, `Live`, or `Invalid`, plus a separate freshness status of
+The market view registry binds each instrument to one publisher. A consumer
+keeps the same handle across depth feed reconnects. During recovery the
+writer publishes `Invalid`, then `Syncing`, then `Live` after synchronization.
+View versions increase across these transitions even if prices stay unchanged.
+
+Removing an instrument or losing its writer closes existing subscriptions.
+A replacement writer may publish only after the old writer has stopped.
+Consumers subscribe again and compare versions only within the same publisher
+lifetime.
+
+### Consumer Views and Validity
+
+Each instrument has one logical latest view. Its writer publishes once per
+version, replacing the previous best bid, best ask and metadata together.
+Consumers pull from that shared state through independent subscription handles.
+There is no per-consumer FIFO or acknowledgement on the publication path.
+
+A new subscriber can read immediately. Each read returns an owned snapshot of
+the latest complete version at one instant during the read. Concurrent publication
+may yield either side of the update, never fields from different versions.
+Reading leaves the shared value available to all subscribers. A consumer may
+read the same version repeatedly or skip intermediate versions. The writer
+still applies every required book increment in order.
+
+For example, if a strategy reads V1 and the writer publishes V2 and V3 before
+its next read, that read returns V3 in the absence of further updates. The
+strategy's copy of V1 remains unchanged.
+
+Only the writer holds the publishing endpoint. A subscription must report
+publisher loss and return no usable prices before initialization or after
+closure. Validate publisher health, validity, freshness and age at use time.
+A retained copy cannot establish that its publisher is still healthy.
+
+`tokio::sync::watch` is a candidate. A receiver borrow can block a sender.
+Never expose the borrow to consumers. Before adoption, verify writer progress
+even when a reader stalls during a read and measure publication latency under
+contention. See the [publication tests](engineering/testing.md#publication-under-load).
+
+Each view reports validity as `Syncing`, `Live`, or `Invalid` and freshness as
 `Fresh`, `Stale`, or `Unknown`. Prices are usable as real-time data only when
 `Live` and `Fresh`, with timing metadata checked at consumer use time. Validity
 and freshness changes must be published even when no price level changes.
-See [freshness and overload](latency.md#freshness-and-overload) for watchdogs,
+See [freshness and overload](engineering/latency.md#freshness-and-overload) for watchdogs,
 catch-up/reconnect policies, and consumer age checks.
-
-Consumer views may be conflated: intermediate versions can be skipped by a slow
-consumer because this interface provides the latest state. This does not permit
-dropping incremental inputs used to maintain the book. Consumers requiring every
-event will need a separate interface with an explicit delivery policy.
-
-## Connection Management
-
-Apply the [connection lifecycle and capacity contract](connections.md). Connection
-management owns admission, deadlines, supervised lifecycle, and retry scheduling;
-product sync machines own protocol continuity and instrument writers own books.
-Multiplexed sockets preserve independent instrument state. Socket failures invalidate
-all dependent books; instrument-scoped recovery is preferred where the feed permits
-it. The earlier connection-restart sequence applies when recovery requires a new
-socket, not as a mandatory response to every instrument-specific gap.

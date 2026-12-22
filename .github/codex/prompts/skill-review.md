@@ -19,7 +19,7 @@ whole repository as though every existing issue were introduced by this change.
 Trace affected code for single-writer ownership, exact types/units, string handling,
 allocation/reclamation, CPU work/headroom, syscall/runtime behavior, ordering,
 bounded resources, freshness, recovery, dependency configuration, and test evidence.
-For connection changes apply `docs/connections.md`: lifecycle/generations, backoff
+For connection changes apply `docs/engineering/connections.md`: lifecycle/generations, backoff
 and jitter, heartbeat/sequence/stale detection, global admission, socket blast radius,
 noisy-neighbor isolation, and aggregate connection load/failure evidence.
 Check benchmark definitions and committed/linked performance reports for valid

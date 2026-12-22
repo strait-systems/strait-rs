@@ -11,8 +11,8 @@ microbenchmark or create numerical limits without an agreed contract.
 
 ## Establish the Question
 
-Locate the repository root. Read `AGENTS.md`, `docs/engineering.md`, and the relevant
-sections of `docs/latency.md` and `docs/testing.md`. Identify affected hot paths,
+Locate the repository root. Read `AGENTS.md`, `docs/engineering/guidelines.md`, and the relevant
+sections of `docs/engineering/latency.md` and `docs/engineering/testing.md`. Identify affected hot paths,
 products, first-implementation gates, reference environment, operating workloads,
 and established budgets. Honor review-only versus authorized implementation scope.
 
@@ -39,7 +39,7 @@ Binance products for shared changes. Track failures, stale/invalid states, backl
 consumer-skipped views, and offered versus processed load so fast survivors cannot
 hide overload. Keep startup/recovery separate and measure their impact on live books.
 
-Apply the resource-cost evidence matrix in `docs/testing.md`. Include strings/copies,
+Apply the resource-cost evidence matrix in `docs/engineering/testing.md`. Include strings/copies,
 allocation/reallocation/free behavior, live memory, CPU time/headroom/idle cost, and
 syscall/kernel behavior for affected paths. Capture setup versus warmed steady state,
 new levels, and cleanup separately; include transitive crate/runtime costs in integrated
@@ -53,11 +53,11 @@ authorized scope. Measure acceptance without the profiler and record instrumenta
 configuration/overhead. Absent profilers or reference hardware are explicit gaps,
 not reasons to fabricate results or claim equivalent environment acceptance.
 
-Assess relevant long-running/fault evidence from `docs/security.md`: memory plateau,
+Assess relevant long-running/fault evidence from `docs/engineering/security.md`: memory plateau,
 task/socket retention, repeated recovery interference, telemetry overhead, and tail
 latency drift. Record duration, offered load, thresholds, and absent harnesses.
 
-Apply `docs/connections.md` capacity acceptance for connection-related changes:
+Apply `docs/engineering/connections.md` capacity acceptance for connection-related changes:
 per-connection and aggregate messages/bytes/levels, sustained/burst scaling, control
 delay, noisy neighbors, mass reconnects, and time to usable fresh books. Dozens of
 messages/s alone does not prove capacity. Check task/socket/timer/memory plateaus.
