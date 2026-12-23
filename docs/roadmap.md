@@ -44,7 +44,8 @@ keeping sequence and recovery rules local.
 **Goal** · Give session owners control over dedicated workers.
 
 - [ ] Start workers, confirm readiness, report panic or exit and join on shutdown.
-- [ ] Verify requested CPU placement before initialization and expose diagnostics.
+- [ ] Verify requested [pipeline placement](architecture.md#pipeline-placement) before
+  worker initialization and report actual CPU placement.
 - [ ] Evaluate affinity, NUMA and memory locking against measured workloads.
 
 **Acceptance** · Tests cover partial startup, placement failure, panic and shutdown
@@ -55,9 +56,17 @@ require evidence before adoption.
 
 **Goal** · Deliver ordered inputs with bounded memory and independent failure signals.
 
-- [ ] Bound queues by item count and retained bytes. Track buffer ownership and reuse.
+- [ ] Give each depth reader its own [bounded FIFO](architecture.md#pipeline-placement).
+  Test per-reader and aggregate item and retained-byte limits, ordered delivery
+  and safe reuse across recovery and reconnect.
 - [ ] Coordinate readiness, cancellation and failure propagation across workers.
-- [ ] Measure queue depth, residence time and overload behavior.
+- [ ] Implement [fair scheduling](architecture.md#fair-scheduling) for 1:1 and N:1
+  pipelines. Test rotation, separate receive and processing limits, idle wakeups
+  and overruns with a deterministic clock.
+- [ ] Run the [fairness scenarios](engineering/testing.md#pipeline-fairness)
+  with synthetic sources. Repeat with live-path components as they land.
+- [ ] Measure depth, oldest input age and residence time per FIFO. Overflow one
+  source and verify independent failure delivery and progress on healthy peers.
 
 **Acceptance** · Tests verify ordering and safe buffer reuse. A full or idle queue
 cannot hide cancellation, peer failure or overflow. Lost continuity stops further

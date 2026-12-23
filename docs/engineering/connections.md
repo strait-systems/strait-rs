@@ -109,6 +109,16 @@ Prefer instrument-scoped recovery where the feed permits it. If protocol constra
 require socket-wide recovery, invalidate all affected books and report that scope.
 Batch/control limits and async queues must preserve order and no-silent-drop delivery.
 
+Apply [fair scheduling](../architecture.md#fair-scheduling) across connections.
+Reserve time for outbound heartbeat responses and failure delivery even when
+every reader is busy. Keep cancellation and deadline checks runnable when a
+FIFO is full. A reader waiting for data must release the worker.
+
+For multiplexed feeds, measure delay per instrument as well as per connection.
+A hot instrument can delay peers on the same FIFO. Preserve receipt order and
+use subscription regrouping or separate pipelines if peer latency exceeds its
+budget. Revalidate continuity when changing the active source.
+
 ## Acceptance and Observability
 
 Use fake clocks/RNGs for deterministic state/backoff tests and local controllable

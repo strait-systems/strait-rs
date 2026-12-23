@@ -30,7 +30,7 @@ contracts still apply. The diagram does not establish latency or readiness evide
   sequence state, synchronization cycle, and bounded recovery buffer. A writer
   may own several instruments while preserving independent state and bounded,
   fair processing work per instrument.
-- Readers deliver increments through a bounded input queue. Snapshot workers
+- Each depth reader delivers increments through its own bounded FIFO. Snapshot workers
   perform product-specific I/O outside the writer and return owned or lifetime-safe
   results tagged with connection generation and synchronization cycle. Only the
   writer validates alignment, installs snapshots, replays buffered increments,
@@ -140,8 +140,8 @@ worker with other roles.
 The Spot and USDⓈ-M connectors each define their own decoding, synchronization
 and recovery rules.
 
-Product connectors compose session endpoints. Session coordination can use
-runtime workers without fixing the number of readers or writers per connection.
+Product connectors compose session endpoints. The product assigns depth readers
+to a writer using the [pipeline placement](#pipeline-placement) model.
 The runtime has no dependency on connectors. For example, the queue detects
 overflow, session control reports it, and the product decides how to recover.
 
@@ -154,7 +154,8 @@ only when actual duplication appears; product protocol rules remain separate.
 ## Data Flow
 
 ```text
-Depth reader ── bounded FIFO ──────────► Instrument writer
+Depth reader A ── bounded FIFO A ───┐
+Depth reader B ── bounded FIFO B ───┴──► Instrument writer
 Snapshot worker ── correlated result ──►   decode and validate sequence
                                            apply ordered L2 actions
                                            commit progress and publish
@@ -197,9 +198,9 @@ These are implementation requirements, not claims about the partial protocol cor
 - Publish validity changes promptly. A slow consumer must not stall book updates;
   consumer scheduling delay remains visible in receipt-to-view measurements.
 
-The initial design pairs a single owner with a bounded input queue. Changing
-that topology or replacing an established publication mechanism requires measured
-latency benefits and equivalent correctness and recovery coverage.
+Changing the per-reader FIFO topology or replacing an established publication
+mechanism requires measured latency benefits and equivalent correctness and
+recovery coverage.
 
 ## Single-Writer Contract
 
@@ -263,6 +264,65 @@ budgets. Reject invalid settings before starting dependent work. If resource
 allocation or required placement fails during startup, stop and join any
 workers already started.
 
+### Pipeline Placement
+
+Group one or more depth readers with one writer into a pipeline (1:1 or N:1).
+Each reader delivers to exactly one writer. Group subscriptions accordingly.
+The writer keeps independent state for each assigned instrument. Scale across
+cores by placing independent pipelines on separate workers.
+
+Each reader enqueues complete application messages in receipt order, including
+when its FIFO is empty. For Spot depth, move the raw SBE payload or its storage
+handle with the receipt timestamp and connection generation. Keep the backing
+storage valid until the final consumer releases it, including during recovery.
+The writer decodes into reusable local storage and applies each accepted live
+update through publication before switching sources. FIFO order is per reader.
+Assign one active depth source per instrument and reject retired generations.
+
+In the co-located layout one OS thread polls nonblocking readers and services
+their local FIFOs using [fair scheduling](#fair-scheduling). Snapshot I/O and
+waits for admission or retries stay off this thread.
+
+Configure optional CPU affinity per pipeline. Apply it to the worker before
+initializing local buffers and verify the requested logical CPU. Report actual
+placement and SMT sharing. A required placement failure fails startup. Compare
+unpinned and pinned runs under the [engineering contract](engineering/guidelines.md).
+Measure receipt-to-publication tails, queue age per source, CPU headroom and
+control delays during bursts and recovery before adopting a placement policy.
+
+The pipeline owner retains the shared worker handle until join. A connection
+supervisor retires only its reader on reconnect. Loss of the worker makes all
+of its instruments unusable. Independent supervision must detect a stalled or
+exited worker even when its event loop cannot report progress.
+
+### Fair Scheduling
+
+Use round robin across readers. Rotate the starting reader each round and
+visit each source once before beginning another round. Skip a source only
+when it has neither ready input nor queued work. An empty socket must never
+prevent the writer from draining that reader's existing backlog.
+
+- Give each source separate receive and processing budgets per turn. End each
+  phase when its message count or elapsed time reaches its limit, or when no
+  work is ready. Use monotonic time and never wait for a batch to fill.
+- If a FIFO is full, stop receiving depth for that source and service its
+  backlog within the processing budget. Never spin waiting for a free slot.
+  Keep peer and control work runnable. A full FIFO alone does not prove loss.
+  If delivery fails, follow the [overflow rules](#incremental-delivery-and-recovery).
+  Finish each accepted live update through publication before yielding. Record
+  any overrun caused by a single update and yield before starting another.
+- Check due control work and snapshot results between bounded phases. When
+  idle, wake on input, control signals or the next deadline, whichever comes
+  first. Keep heartbeat, cancellation and freshness checks independent of
+  depth arrivals.
+- Give recovery replay its own count and time limits. Yield between complete
+  updates, preserve replay order and keep the book in `Syncing` until aligned.
+  Enforce the [recovery bounds](#incremental-delivery-and-recovery) while new
+  inputs arrive.
+
+Select budgets from [scheduling measurements](engineering/latency.md#pipeline-scheduling-metrics)
+and verify [fairness under load](engineering/testing.md#pipeline-fairness).
+
 ### Worker Lifecycle
 
 Reader and writer roles may run as tasks or on dedicated workers. The runtime
@@ -290,9 +350,13 @@ to every worker started, including when a later worker fails to start.
 
 ### Incremental Delivery and Recovery
 
-Both the incoming depth queue and the buffer used while awaiting a snapshot have
-explicit item-count and retained-byte limits. Message/snapshot sizes, level counts,
-book storage, and concurrent recovery work also have configured limits; see
+Bound each reader FIFO and each instrument's recovery buffer by item count
+and retained bytes. Enforce an aggregate pipeline budget and protect capacity
+for other readers and snapshot delivery. Track the oldest pending receipt per
+reader for freshness checks. If a required input cannot be retained, signal
+loss independently of that FIFO and identify the affected source and generation.
+Configure limits on message and snapshot sizes, level counts, book storage
+and concurrent recovery work as described in
 [memory and input limits](engineering/latency.md#memory-and-input-limits).
 Incremental updates must never be silently dropped.
 A sequence gap or overflow invalidates every book whose continuity is uncertain.
@@ -301,6 +365,15 @@ starts a new cycle on the same connection, and resynchronizes while unaffected
 instruments continue. If loss cannot be isolated or the socket fails, invalidate
 all dependent books. Follow the [connection contract](engineering/connections.md#multiple-connections-and-traffic)
 for admission and retry limits when restarting the socket.
+
+On a same-connection rebuild, the generation stays unchanged. The writer
+must distinguish queued inputs from the retired cycle before applying any
+increment to the rebuilt book. For example, record a per-instrument cutoff
+in the reader's receipt order and check it after routing each raw message.
+Preserve queued inputs for unaffected instruments. If the boundary cannot
+be established, recover the entire affected source.
+
+For a socket restart, follow this sequence.
 
 ```text
 Publish Invalid
