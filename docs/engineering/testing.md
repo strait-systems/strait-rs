@@ -256,6 +256,25 @@ Use the [connection acceptance matrix](connections.md#acceptance-and-observabili
 to select scenarios and metrics for each milestone. Report results both per
 connection and across the full workload.
 
+### Pipeline Fairness
+
+Use deterministic clocks and tagged messages for [scheduler](../architecture.md#fair-scheduling)
+tests. Check source visit order, FIFO sequence and progress of each ready peer.
+Exercise the count and time limits independently for both receive and processing.
+Repeat integrated cases with arrivals independent of completion and report the
+[scheduling metrics](latency.md#pipeline-scheduling-metrics).
+
+| Workload | Required observation |
+| --- | --- |
+| One flooded reader, one light and one idle | The light reader progresses, the idle reader never blocks, and queued work drains after its socket goes idle. |
+| All readers flooded | Starting priority rotates, each ready source receives a turn and due control work runs. |
+| One oversized turn from a valid large update | The writer commits the complete update in order, records the time overrun and yields. |
+| One full FIFO | Drain without spinning. Confirm peer progress and cancellation. Inject an undeliverable update and verify independent failure delivery and invalidation. |
+| Same-connection rebuild with interleaved inputs | Reject retired inputs for the rebuilding instrument and preserve ordered updates for its peers. |
+| All readers idle | Heartbeat and freshness deadlines fire without another depth message. |
+| Snapshot installation and replay under live load | Replay yields between updates, no premature Live view escapes and healthy peer latency stays within agreed budgets. |
+| Hot and quiet instruments on one reader | Preserve FIFO order and report each instrument's latency against its isolated baseline. |
+
 ## Offline Spot SBE
 
 Use the [synthetic fixtures and protocol rules](../../tests/fixtures/binance/spot/README.md)

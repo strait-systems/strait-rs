@@ -180,6 +180,25 @@ receipt-to-publication distributions for every accepted live update to prevent
 conflation from hiding slow processing. Discarded duplicates and recovery inputs
 have separate outcomes and are not successful live-update latency samples.
 
+### Pipeline Scheduling Metrics
+
+Measure [scheduler](../architecture.md#fair-scheduling) intervals with a
+monotonic clock. Report distributions and maxima by source alongside the
+configured budgets, sample counts and workload.
+
+| Metric | Measurement |
+| --- | --- |
+| Reader poll gap | Time between successive polls of the same reader. Separate intentional idle waits from delays while work is ready. |
+| Round duration | Time from the first source visit to the next round, with idle waiting reported separately. |
+| Turn cost | Messages and elapsed time per reader for reception and processing separately. Count overruns and record their magnitude. |
+| FIFO backlog | Item count, retained bytes, oldest pending receipt age and queue residence per reader. |
+| Control delay | Time from a control event becoming ready until service starts. Count missed deadlines and measure lateness. |
+| Recovery interference | Snapshot installation time, replay time per turn and change in healthy instruments' receipt-to-view tails against the same load without recovery. |
+
+A poll gap can reveal scheduling delays before `t_receive`. It cannot establish
+how long a message waited in the kernel. Record socket backlog separately where
+available and identify missing counters.
+
 ## Budgets and Acceptance
 
 For each product and representative workload, record:
