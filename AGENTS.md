@@ -52,6 +52,11 @@ rather than duplicate them in skills or invent stronger numerical guarantees.
 
 ## Required Review and Validation
 
+Keep tests focused and CI costs low. Add a case only when it catches a distinct
+regression or verifies a required contract. Prefer extending an existing test
+and avoid repeating coverage provided by another layer. Preserve required
+correctness, recovery, security and performance checks.
+
 For code changes, apply `skills/strait-contract-review/SKILL.md` before
 completion. For a first hot-path implementation, performance-sensitive change,
 benchmark work, or dependency/configuration update affecting the measured path,
