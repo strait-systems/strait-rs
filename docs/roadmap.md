@@ -7,7 +7,7 @@ and [local decoder measurements](engineering/testing.md#offline-spot-sbe).
 Runtime, session, L2 storage and USDⓈ-M are scaffolding. No live connector or
 integrated book has passed acceptance.
 
-**Next work** is to define shared instrument identity and ordered book actions
+**Next work** is to define ordered book actions
 in Phase 0. Worker lifecycle work in Phase 1 can proceed independently.
 
 ## Development principles
@@ -29,7 +29,7 @@ in Phase 0. Worker lifecycle work in Phase 1 can proceed independently.
 **Goal** · Let both products emit ordered actions without a shared wire protocol.
 
 - [x] Define [exact prices, quantities, scales and levels](../src/market_data/numeric.rs).
-- [ ] Identify instruments by venue, product and symbol with explicit units and precision.
+- [x] Identify [instruments](../src/market_data/instrument.rs) by venue, product and symbol with explicit units and precision.
 - [ ] Define snapshot replacement, absolute updates and zero-quantity deletion.
 - [ ] Define immutable view metadata for version, cycle, validity, freshness and timing.
 - [ ] Record the [operating contract](engineering/latency.md#day-0-operating-contract)
@@ -107,6 +107,9 @@ and p99.9. Live checks remain optional.
 **Goal** · Publish usable views from one logical writer per instrument.
 
 - [ ] Replay both products through the same engine with separate book instances.
+- [ ] Rebuild the [instrument catalog](architecture.md#instrument-identity-and-metadata)
+  with reordered symbols and verify that old inputs and views cannot be
+  interpreted using the new mapping.
 - [ ] Publish ordered `Syncing`, `Live` and `Invalid` transitions and independent freshness.
 - [ ] Publish one [latest view](architecture.md#consumer-views-and-validity) per
   instrument and support independent, on-demand reads of complete snapshots.

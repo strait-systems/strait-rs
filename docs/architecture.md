@@ -79,6 +79,7 @@ src/
 ├── lib.rs
 ├── market_data.rs              # Shared identity, numeric types, and book actions
 ├── market_data/
+│   ├── instrument.rs           # Setup catalog, compact IDs, units and precision
 │   └── numeric.rs              # Exact prices, quantities, scales, and levels
 ├── runtime.rs                  # Dedicated worker lifecycle and placement
 ├── runtime/
@@ -225,6 +226,23 @@ resolve to different IDs. Keep the original symbol, quantity unit, price and
 quantity scales, and applicable tick and step sizes with the instrument.
 If new metadata changes the meaning of stored levels, invalidate the view
 and rebuild under the new metadata. Never reinterpret existing integer values.
+
+Use one [instrument catalog](../src/market_data/instrument.rs) across products
+for a given setup. Its IDs are local to that catalog. Registration borrows the
+exact symbol from configuration (1–255 UTF-8 bytes without whitespace or control
+characters) and scans up to the configured entry limit. The entry vector
+starts empty and requests twice its current capacity when full, starting
+with one entry and capping each request at the configured limit. Registration
+distinguishes a full catalog from a failed storage reservation.
+The connector verifies the listing and supplies the quantity unit and
+positive tick and step. Conflicting registrations leave the original entry
+intact. Carry the ID through updates.
+
+The runtime that creates the catalog owns its lifetime. IDs are indices
+and can repeat after a rebuild. Before switching catalogs, stop and join
+the old producers and writers, discard their queued inputs and retire their
+views. Consumers holding an old view must retain its original metadata.
+Never look up an old ID in the replacement catalog.
 
 ### Book Ownership
 
