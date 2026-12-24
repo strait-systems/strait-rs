@@ -15,6 +15,19 @@ fn protocol(c: &mut Criterion) {
         quantity: Scale::new(3).unwrap(),
     };
     let mut storage = Decoder::new(limits).unwrap();
+    c.bench_function("spot_sbe/setup_10000", |b| {
+        b.iter(|| black_box(Decoder::new(black_box(limits)).unwrap()))
+    });
+    c.bench_function("spot_sbe/rate_entry", |b| {
+        let response = storage
+            .decode_snapshot(
+                include_bytes!("../tests/fixtures/binance/spot/snapshot.bin"),
+                "snap1",
+                scales,
+            )
+            .unwrap();
+        b.iter(|| black_box(black_box(response.rate_limits).iter().next()))
+    });
     c.bench_function("spot_sbe/depth_3_levels", |b| {
         b.iter(|| {
             let update = storage
