@@ -230,8 +230,8 @@ and rebuild under the new metadata. Never reinterpret existing integer values.
 
 The instrument writer is the market data task. It owns the product sequence
 gate, recovery buffer, and L2 book. For each accepted batch it validates the
-input, applies the book actions, acknowledges successful application to the
-gate, and publishes in that order. Failed application invalidates the book.
+input, applies the book actions, advances the sequence after successful
+application, and publishes in that order. Failed application invalidates the book.
 The writer cannot advance the applied sequence or publish a live view for a
 failed batch.
 
@@ -400,8 +400,9 @@ configuration values to be tuned through measurement.
 
 The synchronization state machines in `src/connector/binance/{spot,usdm}/sync.rs`
 perform no network I/O. Each maintains product-specific synchronization and sequence
-state, accepts snapshots, depth updates, and failure inputs, and returns actions
-such as replacing the book, applying an update, or requiring resynchronization.
+state and determines which snapshots and depth updates the writer can apply.
+The Spot gate runs the writer’s synchronous operation while holding an exclusive
+borrow and returns the outcome. Application failure invalidates the cycle.
 The shared book is integrated in Phase 5 and owned by the same market data task.
 A transition to live requires both successful synchronization and successful
 application of the corresponding book actions.

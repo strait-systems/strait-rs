@@ -1,5 +1,5 @@
 //! Spot-only sequence gate. No network I/O, book mutation, buffering, or publication.
-//! An owning writer validates decoded inputs, applies actions, then commits the gate.
+//! The writer supplies the synchronous book operation. Only success advances the sequence.
 //!
 //! Official [Spot local order book procedure](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#how-to-manage-a-local-order-book-correctly),
 //! also referenced by [SBE Diff. Depth Streams](https://github.com/binance/binance-spot-api-docs/blob/master/sbe-market-data-streams.md#diff-depth-streams).
@@ -28,8 +28,6 @@ pub enum SequenceState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SyncError {
-    #[error("a book action has not been committed")]
-    PendingCommit,
     #[error("snapshot is not expected")]
     UnexpectedSnapshot,
     #[error("invalid sequence range")]
@@ -40,8 +38,8 @@ pub enum SyncError {
     Exhausted,
     #[error("cycle must advance before restarting")]
     ReusedCycle,
-    #[error("wrong commit or stale cycle")]
-    WrongCommit,
+    #[error("invalid sequence requires a new cycle")]
+    InvalidState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,21 +47,16 @@ pub enum Decision {
     IgnoreStaleCycle,
     IgnoreDuplicate,
     AwaitSnapshot,
-    Apply(Commit),
+    Applied,
 }
 
-/// Opaque acknowledgement for a specific inspected action in the current cycle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Commit {
-    token: CycleToken,
-    state: SequenceState,
-}
-
+/// One writer owns this gate. Supply only the corresponding bounded book mutation
+/// as the operation, with no I/O, publication or consumer calls. Its error type must
+/// preserve sequence errors as well as application failures.
 #[derive(Debug)]
 pub struct SequenceGate {
     token: CycleToken,
     state: SequenceState,
-    pending: Option<Commit>,
 }
 
 impl SequenceGate {
@@ -71,7 +64,6 @@ impl SequenceGate {
         Self {
             token,
             state: SequenceState::AwaitingSnapshot,
-            pending: None,
         }
     }
     pub fn state(&self) -> SequenceState {
@@ -89,52 +81,49 @@ impl SequenceGate {
         }
         self.token = token;
         self.state = SequenceState::AwaitingSnapshot;
-        self.pending = None;
         Ok(())
     }
     pub fn invalidate(&mut self) {
         self.state = SequenceState::Invalid;
-        self.pending = None;
     }
-    pub fn snapshot(
+    /// Install the current snapshot before entering Bridging.
+    pub fn snapshot<E: From<SyncError>>(
         &mut self,
         token: CycleToken,
         last_update_id: i64,
-    ) -> Result<Decision, SyncError> {
+        apply: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Decision, E> {
         if token != self.token {
             return Ok(Decision::IgnoreStaleCycle);
         }
-        if self.pending.is_some() {
-            return Err(SyncError::PendingCommit);
-        }
         if self.state != SequenceState::AwaitingSnapshot {
-            return Err(SyncError::UnexpectedSnapshot);
+            return Err(SyncError::UnexpectedSnapshot.into());
         }
         if last_update_id < 0 {
             self.invalidate();
-            return Err(SyncError::InvalidRange);
+            return Err(SyncError::InvalidRange.into());
         }
-        Ok(self.stage(SequenceState::Bridging { last_update_id }))
+        self.apply(SequenceState::Bridging { last_update_id }, apply)
     }
-    pub fn update(
+    /// Apply exactly once for an advancing range. The writer retains inputs
+    /// returned as AwaitSnapshot for bounded replay in stream order.
+    pub fn update<E: From<SyncError>>(
         &mut self,
         token: CycleToken,
         first: i64,
         last: i64,
-    ) -> Result<Decision, SyncError> {
+        apply: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Decision, E> {
         if token != self.token {
             return Ok(Decision::IgnoreStaleCycle);
         }
-        if self.pending.is_some() {
-            return Err(SyncError::PendingCommit);
-        }
         if first < 0 || first > last {
             self.invalidate();
-            return Err(SyncError::InvalidRange);
+            return Err(SyncError::InvalidRange.into());
         }
         let previous = match self.state {
             SequenceState::AwaitingSnapshot => return Ok(Decision::AwaitSnapshot),
-            SequenceState::Invalid => return Err(SyncError::UnexpectedSnapshot),
+            SequenceState::Invalid => return Err(SyncError::InvalidState.into()),
             SequenceState::Bridging { last_update_id }
             | SequenceState::Following { last_update_id } => last_update_id,
         };
@@ -145,32 +134,29 @@ impl SequenceGate {
         }
         let Some(next) = previous.checked_add(1) else {
             self.invalidate();
-            return Err(SyncError::Exhausted);
+            return Err(SyncError::Exhausted.into());
         };
         if first > next {
             self.invalidate();
-            return Err(SyncError::Gap);
+            return Err(SyncError::Gap.into());
         }
-        Ok(self.stage(SequenceState::Following {
-            last_update_id: last,
-        }))
+        self.apply(
+            SequenceState::Following {
+                last_update_id: last,
+            },
+            apply,
+        )
     }
-    fn stage(&mut self, state: SequenceState) -> Decision {
-        let commit = Commit {
-            token: self.token,
-            state,
-        };
-        self.pending = Some(commit);
-        Decision::Apply(commit)
-    }
-    /// Call only after successfully applying the entire corresponding book action.
-    /// On book failure call `invalidate`; do not commit or publish a usable view.
-    pub fn commit(&mut self, commit: Commit) -> Result<(), SyncError> {
-        if self.pending != Some(commit) || commit.token != self.token {
-            return Err(SyncError::WrongCommit);
-        }
-        self.state = commit.state;
-        self.pending = None;
-        Ok(())
+
+    fn apply<E>(
+        &mut self,
+        next: SequenceState,
+        apply: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Decision, E> {
+        // Keep the cycle invalid if the book operation fails or unwinds.
+        self.state = SequenceState::Invalid;
+        apply()?;
+        self.state = next;
+        Ok(Decision::Applied)
     }
 }

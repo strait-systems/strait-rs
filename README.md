@@ -30,7 +30,7 @@ The first implemented component is the **offline Spot SBE protocol core**:
 - **Bounded decoding:** validate message layouts and count/byte limits before using generated accessors.
 - **Exact numerics:** checked integer prices/quantities, with conversion factors prepared once per batch.
 - **Reusable storage:** preallocate one level buffer and return borrowed views; the small-fixture probe records zero warmed heap allocations.
-- **Explicit sequence acceptance:** stage an action, then advance sequence state only after application is acknowledged.
+- **Explicit sequence acceptance:** the gate advances only after the writer’s synchronous book operation succeeds.
 
 See the [Spot protocol and fixtures](tests/fixtures/binance/spot/README.md#offline-protocol) and
 [performance evidence](docs/engineering/testing.md#offline-spot-sbe).
