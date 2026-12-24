@@ -69,9 +69,24 @@ together when splitting would break the build.
 4. Review the commit series and cumulative diff against the intended base.
    For a PR to `dev`, use `git log --oneline dev..HEAD` and
    `git diff --stat dev...HEAD` after updating the local base.
-5. In the PR, state the outcome, prerequisites, validation, evidence gaps
-   and rollback implications. Follow the [review disposition
-   process](.github/ai-review.md) for the revision being merged.
+5. Follow the [PR description guidelines](#pr-descriptions) and the
+   [review disposition process](.github/ai-review.md) for the revision being merged.
+
+## PR descriptions
+
+Aim for a 30-second first read. Open with the problem, why it matters and
+what changes for callers. Point reviewers to the most important risk or
+design decision. Group related changes by outcome and skip the commit list
+GitHub already shows.
+
+Keep prerequisites, validation results, evidence gaps and rollback implications
+visible. Add a **Breaking changes** section only when callers need to adapt.
+For measured changes, summarize the before and after results with units and
+call out regressions or inconclusive results.
+
+Put reproduction commands, test output, benchmark conditions and detailed
+measurements in a GitHub `<details>` block with a descriptive `<summary>`.
+Keep enough evidence for reviewers to reproduce the results.
 
 ## Amending and reorganizing history
 
