@@ -1,5 +1,5 @@
 use strait::connector::binance::spot::sbe::{DecodeError, DecodeLimits, Decoder, Scales};
-use strait::connector::binance::spot::snapshot;
+use strait::connector::binance::spot::snapshot::{self, RateLimitInterval, RateLimitType};
 use strait::connector::binance::spot::sync::{
     CycleToken, Decision, SequenceGate, SequenceState, SyncError,
 };
@@ -152,7 +152,7 @@ fn snapshot_wrapper_request_and_limits_are_preserved() {
     assert_eq!(rates.len(), 1);
     assert_eq!(
         (rates[0].kind, rates[0].interval, rates[0].interval_num),
-        (2, 1, 1)
+        (RateLimitType::RequestWeight, RateLimitInterval::Minute, 1)
     );
     assert_eq!((rates[0].limit, rates[0].count), (6000, 250));
     let snapshot::SnapshotResult::Depth(d) = response.result else {
@@ -541,10 +541,22 @@ fn generated_api_enums_fail_closed_and_rate_views_are_repeatable() {
                     assert_eq!(response.schema_deprecated, value == 1);
                 }
                 if offset == 15 {
-                    assert_eq!(first[0].kind, value);
+                    let kinds = [
+                        RateLimitType::RawRequests,
+                        RateLimitType::Connections,
+                        RateLimitType::RequestWeight,
+                        RateLimitType::Orders,
+                    ];
+                    assert_eq!(first[0].kind, kinds[usize::from(value)]);
                 }
                 if offset == 16 {
-                    assert_eq!(first[0].interval, value);
+                    let intervals = [
+                        RateLimitInterval::Second,
+                        RateLimitInterval::Minute,
+                        RateLimitInterval::Hour,
+                        RateLimitInterval::Day,
+                    ];
+                    assert_eq!(first[0].interval, intervals[usize::from(value)]);
                 }
             }
         }
