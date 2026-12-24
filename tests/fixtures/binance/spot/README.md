@@ -25,7 +25,7 @@ The planned Spot connector uses SBE Diff Depth and a separate persistent
 WebSocket API SBE snapshot session. This choice still needs comparison with
 warmed HTTP. The [Spot core](../../../../src/connector/binance/spot.rs) only
 decodes messages and validates sequence actions offline. The
-[replay](../../../../examples/spot_replay.rs) acknowledges actions without
+[replay](../../../../examples/spot_replay.rs) simulates application without
 updating a book. See [tests and measurements](../../../../docs/engineering/testing.md#offline-spot-sbe).
 
 ## Protocol Sources and Supported Layouts
@@ -73,22 +73,24 @@ schema 3:5 and stream schema 1:0 are separate codecs and version lifecycles.
 The writer is the sole caller of `SequenceGate`. Inputs arriving before a snapshot
 return `AwaitSnapshot`; **the caller must retain these inputs in a count/byte-bounded
 buffer**, not discard them. That buffer and its overflow/failure path are not supplied
-by this protocol component. After snapshot application/commit, replay buffered ranges
+by this protocol component. After successful snapshot application, replay buffered ranges
 in original stream order. Covered ranges are duplicates; advancing ranges must cover
 the next required update ID. A gap invalidates the cycle. Overlapping advancing
 ranges are supported; out-of-order uncovered input is not reordered to hide a gap.
 
-`Decision::Apply` stages an opaque commit. Apply the corresponding full snapshot or
-increment to the book before calling `commit`. No next action can be staged until
-commit; on decode, application, overflow or transport failure call `invalidate` and
-publish unusable state through the future owner's independent failure path. Restart
+Pass the writer's synchronous book operation to `snapshot` or `update`. The gate
+skips it for rejected, duplicate, stale or pre-snapshot inputs. For accepted
+inputs it runs once under the gate's exclusive borrow. Only success advances
+the ID and returns `Decision::Applied`. An application error propagates with
+the gate already invalid. The gate cannot undo partial book mutations.
+On decode, overflow or transport failure the writer must call `invalidate`.
+All failures require an independent path to report an unusable book. Restart
 requires a strictly newer instrument sync cycle and a nondecreasing connection
 generation. This component does not generate IDs or perform automatic retries.
 
 `Following` means only that the accepted sequence has bridged the snapshot. Book
 validity, queue age, inactivity and consumer view expiry remain separate requirements.
-The offline example acknowledges diagnostic actions without constructing a book and
-explicitly does not publish `Live/Fresh`.
+The offline example uses a no-op in place of a book and publishes no views.
 
 Keep borrowed views within the lifetime of the input and decoder. Prices and
 quantities compare integer units only. Keep levels with their instrument and

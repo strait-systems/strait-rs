@@ -7,7 +7,7 @@
 //! `mantissa64`, `exponent8`, and the variable-length data composites.
 //! [SBE configuration and compatibility](https://github.com/binance/binance-spot-api-docs/blob/master/faqs/sbe_faq.md).
 
-use crate::market_data::{Level, NumericError, Price, Quantity, ScaleConversion};
+use crate::market_data::{Level, NumericError, Price, Quantity, Scale, ScaleConversion};
 
 // Preserve the existing connector import path; scales are shared domain metadata.
 pub use crate::market_data::Scales;
@@ -59,17 +59,12 @@ pub struct Decoder {
     levels: LevelBuffer,
 }
 impl Decoder {
+    /// Reserve and pre-touch storage for `max_levels` on the calling thread.
+    /// Budget the full allocation at setup. Pages are not locked in memory.
     pub fn new(limits: DecodeLimits) -> Result<Self, DecodeError> {
-        let mut levels = Vec::new();
-        levels
-            .try_reserve_exact(limits.max_levels)
-            .map_err(|_| DecodeError::LimitExceeded)?;
         Ok(Self {
             limits,
-            levels: LevelBuffer {
-                levels,
-                bid_count: 0,
-            },
+            levels: LevelBuffer::new(limits.max_levels)?,
         })
     }
     pub fn limits(&self) -> DecodeLimits {
@@ -114,6 +109,29 @@ pub(crate) struct LevelBuffer {
     bid_count: usize,
 }
 impl LevelBuffer {
+    fn new(max_levels: usize) -> Result<Self, DecodeError> {
+        let mut levels = Vec::new();
+        levels
+            .try_reserve_exact(max_levels)
+            .map_err(|_| DecodeError::LimitExceeded)?;
+
+        // Best-effort write prefault without assuming a page size or a valid
+        // all-zero Level. Expose the initialized slice to the optimizer barrier
+        // before clearing it so the setup writes are not simply dead stores.
+        let scale = Scale::new(0)?;
+        let seed = Level {
+            price: Price::from_sbe(1, 0, scale)?,
+            quantity: Quantity::from_sbe(0, 0, scale)?,
+        };
+        levels.resize(max_levels, seed);
+        std::hint::black_box(levels.as_slice());
+        levels.clear();
+        Ok(Self {
+            levels,
+            bid_count: 0,
+        })
+    }
+
     pub(crate) fn clear(&mut self) {
         self.levels.clear();
         self.bid_count = 0;
@@ -213,4 +231,39 @@ pub(crate) fn update_id(value: i64) -> Result<i64, DecodeError> {
         return Err(DecodeError::InvalidField);
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_touched_storage_starts_empty_and_reuses_its_allocation() {
+        for count in [0, 1, 10_000] {
+            let mut buffer = LevelBuffer::new(count).unwrap();
+            let ptr = buffer.levels.as_ptr();
+            let capacity = buffer.levels.capacity();
+            assert!(capacity >= count);
+            let conversion = Scale::new(0).unwrap().prepare(0).unwrap();
+            for _ in 0..2 {
+                assert_eq!(buffer.sides(), (&[][..], &[][..]));
+                for _ in 0..count {
+                    buffer.push_level(2, 3, (conversion, conversion)).unwrap();
+                }
+                buffer.finish_bids();
+                assert_eq!(buffer.sides().0.len(), count);
+                assert_eq!(buffer.levels.as_ptr(), ptr);
+                assert_eq!(buffer.levels.capacity(), capacity);
+                buffer.clear();
+            }
+        }
+    }
+
+    #[test]
+    fn impossible_capacity_fails_before_touching_storage() {
+        assert_eq!(
+            LevelBuffer::new(usize::MAX).unwrap_err(),
+            DecodeError::LimitExceeded
+        );
+    }
 }

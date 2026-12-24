@@ -15,6 +15,43 @@ fn protocol(c: &mut Criterion) {
         quantity: Scale::new(3).unwrap(),
     };
     let mut storage = Decoder::new(limits).unwrap();
+    c.bench_function("spot_sbe/setup_10000", |b| {
+        b.iter(|| black_box(Decoder::new(black_box(limits)).unwrap()))
+    });
+    c.bench_function("spot_sbe/rate_entry", |b| {
+        let response = storage
+            .decode_snapshot(
+                include_bytes!("../tests/fixtures/binance/spot/snapshot.bin"),
+                "snap1",
+                scales,
+            )
+            .unwrap();
+        b.iter(|| black_box(black_box(response.rate_limits).iter().next()))
+    });
+    c.bench_function("spot_sbe/sequence_32", |b| {
+        use strait::connector::binance::spot::sync::{
+            CycleToken, Decision, SequenceGate, SyncError,
+        };
+        let token = CycleToken {
+            connection_generation: 1,
+            sync_cycle: 1,
+        };
+        b.iter(|| {
+            let mut gate = SequenceGate::new(token);
+            assert_eq!(
+                gate.snapshot(token, 100, || Ok::<_, SyncError>(())),
+                Ok(Decision::Applied)
+            );
+            for id in 101..=132 {
+                let result = gate.update(black_box(token), black_box(id), id, || {
+                    black_box(id);
+                    Ok::<_, SyncError>(())
+                });
+                assert_eq!(result, Ok(Decision::Applied));
+            }
+            black_box(gate.state())
+        })
+    });
     c.bench_function("spot_sbe/depth_3_levels", |b| {
         b.iter(|| {
             let update = storage

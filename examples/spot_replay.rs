@@ -1,8 +1,13 @@
 //! Offline protocol replay; no network connection or local L2 book is implied.
 use strait::connector::binance::spot::sbe::{DecodeLimits, Decoder, Scales};
 use strait::connector::binance::spot::snapshot;
-use strait::connector::binance::spot::sync::{CycleToken, Decision, SequenceGate};
+use strait::connector::binance::spot::sync::{CycleToken, Decision, SequenceGate, SyncError};
 use strait::market_data::Scale;
+
+// This example exercises sequence decisions without installing a local book.
+fn diagnostic_apply() -> Result<(), SyncError> {
+    Ok(())
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let limits = DecodeLimits {
@@ -27,31 +32,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scales,
     )?;
     if let snapshot::SnapshotResult::Depth(snapshot) = response.result
-        && let Decision::Apply(commit) = gate.snapshot(token, snapshot.last_update_id)?
+        && let Decision::Applied =
+            gate.snapshot(token, snapshot.last_update_id, diagnostic_apply)?
     {
         println!(
             "snapshot action: {} bids, {} asks",
             snapshot.bids.len(),
             snapshot.asks.len()
         );
-        // Diagnostic acceptance only; an integrated writer must actually replace the book first.
-        gate.commit(commit)?;
     }
     let update = storage.decode_depth(
         include_bytes!("../tests/fixtures/binance/spot/depth.bin"),
         "BTCUSDT",
         scales,
     )?;
-    if let Decision::Apply(commit) =
-        gate.update(token, update.first_update_id, update.last_update_id)?
-    {
+    if let Decision::Applied = gate.update(
+        token,
+        update.first_update_id,
+        update.last_update_id,
+        diagnostic_apply,
+    )? {
         println!(
             "depth action: [{}..{}], {} levels",
             update.first_update_id,
             update.last_update_id,
             update.bids.len() + update.asks.len()
         );
-        gate.commit(commit)?;
     }
     println!(
         "protocol state: {:?}; no Live/Fresh book has been published",

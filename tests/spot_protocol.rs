@@ -1,5 +1,5 @@
 use strait::connector::binance::spot::sbe::{DecodeError, DecodeLimits, Decoder, Scales};
-use strait::connector::binance::spot::snapshot;
+use strait::connector::binance::spot::snapshot::{self, RateLimitInterval, RateLimitType};
 use strait::connector::binance::spot::sync::{
     CycleToken, Decision, SequenceGate, SequenceState, SyncError,
 };
@@ -115,11 +115,12 @@ fn token() -> CycleToken {
         sync_cycle: 1,
     }
 }
-fn committed(gate: &mut SequenceGate, decision: Decision) {
-    let Decision::Apply(commit) = decision else {
-        panic!("expected apply action")
-    };
-    gate.commit(commit).unwrap();
+fn accept() -> Result<(), SyncError> {
+    Ok(())
+}
+
+fn must_skip() -> Result<(), SyncError> {
+    panic!("rejected input reached book mutation")
 }
 
 #[test]
@@ -152,7 +153,7 @@ fn snapshot_wrapper_request_and_limits_are_preserved() {
     assert_eq!(rates.len(), 1);
     assert_eq!(
         (rates[0].kind, rates[0].interval, rates[0].interval_num),
-        (2, 1, 1)
+        (RateLimitType::RequestWeight, RateLimitInterval::Minute, 1)
     );
     assert_eq!((rates[0].limit, rates[0].count), (6000, 250));
     let snapshot::SnapshotResult::Depth(d) = response.result else {
@@ -321,51 +322,136 @@ fn unsigned_scaling_checks_extended_range_and_factor_boundaries() {
 #[test]
 fn sequence_moves_only_after_successful_application() {
     let mut gate = SequenceGate::new(token());
-    assert_eq!(gate.update(token(), 101, 103), Ok(Decision::AwaitSnapshot));
-    let action = gate.snapshot(token(), 100).unwrap();
-    assert_eq!(gate.state(), SequenceState::AwaitingSnapshot);
     assert_eq!(
-        gate.update(token(), 101, 103),
-        Err(SyncError::PendingCommit)
+        gate.update(token(), 101, 103, must_skip),
+        Ok(Decision::AwaitSnapshot)
     );
-    committed(&mut gate, action);
+    let mut applied = Vec::new();
+    assert_eq!(
+        gate.snapshot(token(), 100, || {
+            applied.push(100);
+            Ok::<_, SyncError>(())
+        }),
+        Ok(Decision::Applied)
+    );
     assert_eq!(
         gate.state(),
         SequenceState::Bridging {
             last_update_id: 100
         }
     );
-    assert_eq!(gate.update(token(), 99, 100), Ok(Decision::IgnoreDuplicate));
-    let action = gate.update(token(), 99, 103).unwrap(); // Overlap is valid.
-    committed(&mut gate, action);
+    assert_eq!(
+        gate.snapshot(token(), 100, must_skip),
+        Err(SyncError::UnexpectedSnapshot)
+    );
+    assert_eq!(
+        gate.update(token(), 99, 100, must_skip),
+        Ok(Decision::IgnoreDuplicate)
+    );
+    assert_eq!(
+        gate.update(token(), 99, 103, || {
+            applied.push(103);
+            Ok::<_, SyncError>(())
+        }),
+        Ok(Decision::Applied)
+    );
+    assert_eq!(applied, [100, 103]);
     assert_eq!(
         gate.state(),
         SequenceState::Following {
             last_update_id: 103
         }
     );
-    assert_eq!(gate.update(token(), 105, 106), Err(SyncError::Gap));
+    assert_eq!(
+        gate.update(token(), 105, 106, must_skip),
+        Err(SyncError::Gap)
+    );
     assert_eq!(gate.state(), SequenceState::Invalid);
 }
 
 #[test]
-fn old_cycle_and_commit_cannot_restore_invalid_state() {
+fn failed_book_operation_invalidates_snapshot_bridge_and_live_update() {
+    #[derive(Debug, Eq, PartialEq, thiserror::Error)]
+    enum Failure {
+        #[error(transparent)]
+        Sequence(#[from] SyncError),
+        #[error("book full")]
+        Capacity,
+    }
+    for fail_at in 0..=2 {
+        let mut gate = SequenceGate::new(token());
+        for step in 0..=fail_at {
+            let apply = || {
+                if step == fail_at {
+                    Err(Failure::Capacity)
+                } else {
+                    Ok(())
+                }
+            };
+            let id = 100 + step;
+            let result = if step == 0 {
+                gate.snapshot(token(), id, apply)
+            } else {
+                gate.update(token(), id, id, apply)
+            };
+            if step == fail_at {
+                assert_eq!(result, Err(Failure::Capacity));
+            } else {
+                assert_eq!(result, Ok(Decision::Applied));
+            }
+        }
+        assert_eq!(gate.state(), SequenceState::Invalid);
+        assert_eq!(
+            gate.update(token(), 103, 104, must_skip),
+            Err(SyncError::InvalidState)
+        );
+        assert_eq!(
+            gate.snapshot(token(), 105, must_skip),
+            Err(SyncError::UnexpectedSnapshot)
+        );
+    }
+}
+
+#[test]
+fn malformed_ranges_never_reach_the_book() {
+    for (first, last) in [(-1, 0), (102, 101)] {
+        let mut gate = SequenceGate::new(token());
+        gate.snapshot(token(), 100, accept).unwrap();
+        assert_eq!(
+            gate.update(token(), first, last, must_skip),
+            Err(SyncError::InvalidRange)
+        );
+        assert_eq!(gate.state(), SequenceState::Invalid);
+    }
     let mut gate = SequenceGate::new(token());
-    let Decision::Apply(commit) = gate.snapshot(token(), 100).unwrap() else {
-        panic!()
-    };
+    assert_eq!(
+        gate.snapshot(token(), -1, must_skip),
+        Err(SyncError::InvalidRange)
+    );
+    assert_eq!(gate.state(), SequenceState::Invalid);
+}
+
+#[test]
+fn only_a_new_cycle_can_restore_invalid_state() {
+    let mut gate = SequenceGate::new(token());
     gate.invalidate();
-    assert_eq!(gate.commit(commit), Err(SyncError::WrongCommit));
     assert_eq!(gate.restart(token()), Err(SyncError::ReusedCycle));
     let next = CycleToken {
         connection_generation: 2,
         sync_cycle: 2,
     };
     gate.restart(next).unwrap();
-    assert_eq!(gate.snapshot(token(), 999), Ok(Decision::IgnoreStaleCycle));
-    assert_eq!(gate.update(token(), 1, 2), Ok(Decision::IgnoreStaleCycle));
-    assert_eq!(gate.commit(commit), Err(SyncError::WrongCommit));
+    assert_eq!(
+        gate.snapshot(token(), 999, must_skip),
+        Ok(Decision::IgnoreStaleCycle)
+    );
+    assert_eq!(
+        gate.update(token(), 1, 2, must_skip),
+        Ok(Decision::IgnoreStaleCycle)
+    );
+
     assert_eq!(gate.state(), SequenceState::AwaitingSnapshot);
+    assert_eq!(gate.snapshot(next, 200, accept), Ok(Decision::Applied));
 }
 
 #[test]
@@ -374,16 +460,18 @@ fn generated_sequence_ranges_obey_independent_interval_oracle() {
         for first in 0..40 {
             for last in first..40 {
                 let mut gate = SequenceGate::new(token());
-                let action = gate.snapshot(token(), previous).unwrap();
-                committed(&mut gate, action);
-                let decision = gate.update(token(), first, last);
+                assert_eq!(
+                    gate.snapshot(token(), previous, accept),
+                    Ok(Decision::Applied)
+                );
+                let decision = gate.update(token(), first, last, accept);
                 if last <= previous {
                     assert_eq!(decision, Ok(Decision::IgnoreDuplicate));
                 } else if first > previous + 1 {
                     assert_eq!(decision, Err(SyncError::Gap));
                     assert_eq!(gate.state(), SequenceState::Invalid);
                 } else {
-                    committed(&mut gate, decision.unwrap());
+                    assert_eq!(decision, Ok(Decision::Applied));
                     assert_eq!(
                         gate.state(),
                         SequenceState::Following {
@@ -541,10 +629,22 @@ fn generated_api_enums_fail_closed_and_rate_views_are_repeatable() {
                     assert_eq!(response.schema_deprecated, value == 1);
                 }
                 if offset == 15 {
-                    assert_eq!(first[0].kind, value);
+                    let kinds = [
+                        RateLimitType::RawRequests,
+                        RateLimitType::Connections,
+                        RateLimitType::RequestWeight,
+                        RateLimitType::Orders,
+                    ];
+                    assert_eq!(first[0].kind, kinds[usize::from(value)]);
                 }
                 if offset == 16 {
-                    assert_eq!(first[0].interval, value);
+                    let intervals = [
+                        RateLimitInterval::Second,
+                        RateLimitInterval::Minute,
+                        RateLimitInterval::Hour,
+                        RateLimitInterval::Day,
+                    ];
+                    assert_eq!(first[0].interval, intervals[usize::from(value)]);
                 }
             }
         }

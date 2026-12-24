@@ -15,16 +15,37 @@ use spot_sbe::{
     depth_response_codec::{self, decoder::DepthResponseDecoder},
     error_response_codec::{self, decoder::ErrorResponseDecoder},
     message_header_codec::ENCODED_LENGTH,
+    rate_limit_interval::RateLimitInterval as WireInterval,
+    rate_limit_type::RateLimitType as WireType,
     web_socket_response_codec::{self, decoder::WebSocketResponseDecoder},
 };
+
+/// Supported Binance Spot SBE rate limit types.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[repr(u8)]
+pub enum RateLimitType {
+    RawRequests = 0,
+    Connections = 1,
+    RequestWeight = 2,
+    Orders = 3,
+}
+
+/// Time unit of a Binance Spot rate limit window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[repr(u8)]
+pub enum RateLimitInterval {
+    Second = 0,
+    Minute = 1,
+    Hour = 2,
+    Day = 3,
+}
 
 /// Server limits remain visible to the future admission manager.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RateLimit {
-    /// 0 raw requests, 1 connections, 2 request weight, 3 orders.
-    pub kind: u8,
-    /// 0 seconds, 1 minutes, 2 hours, 3 days.
-    pub interval: u8,
+    pub kind: RateLimitType,
+    pub interval: RateLimitInterval,
+    /// Number of interval units per window.
     pub interval_num: u8,
     pub limit: i64,
     pub count: i64,
@@ -38,18 +59,31 @@ pub struct RateLimits<'a> {
 impl<'a> RateLimits<'a> {
     pub fn iter(self) -> impl Iterator<Item = RateLimit> + 'a {
         let mut group = wrapper(self.input).rate_limits_decoder();
-        std::iter::from_fn(move || match group.advance() {
-            Ok(Some(_)) => Some(RateLimit {
-                kind: group.rate_limit_type().into(),
-                interval: group.interval().into(),
+        // The private view borrows immutable bytes already checked by the same
+        // decoder. The iterator retains the group parent for its entire lifetime.
+        std::iter::from_fn(move || {
+            group.advance().ok()??;
+            let kind = match group.rate_limit_type() {
+                WireType::RawRequests => RateLimitType::RawRequests,
+                WireType::Connections => RateLimitType::Connections,
+                WireType::RequestWeight => RateLimitType::RequestWeight,
+                WireType::Orders => RateLimitType::Orders,
+                WireType::NonRepresentable | WireType::NullVal => return None,
+            };
+            let interval = match group.interval() {
+                WireInterval::Second => RateLimitInterval::Second,
+                WireInterval::Minute => RateLimitInterval::Minute,
+                WireInterval::Hour => RateLimitInterval::Hour,
+                WireInterval::Day => RateLimitInterval::Day,
+                WireInterval::NonRepresentable | WireInterval::NullVal => return None,
+            };
+            Some(RateLimit {
+                kind,
+                interval,
                 interval_num: group.interval_num(),
                 limit: group.rate_limit(),
                 count: group.current(),
-            }),
-            Ok(None) => None,
-            // Internal lifecycle invariant: this iterator never takes the parent
-            // out of its private initialized group. Network bytes cannot do so.
-            Err(_) => unreachable!("initialized rate-limit group lost its parent"),
+            })
         })
     }
 }
@@ -114,10 +148,11 @@ pub(crate) fn decode<'a>(
             .map_err(|_| DecodeError::InvalidField)?
             .is_some()
         {
+            // Schema 3:5 assigns contiguous codes from zero for both enums.
             let kind: u8 = rates.rate_limit_type().into();
             let interval: u8 = rates.interval().into();
-            if kind > 3
-                || interval > 3
+            if kind > RateLimitType::Orders as u8
+                || interval > RateLimitInterval::Day as u8
                 || rates.interval_num() == 0
                 || rates.rate_limit() < 0
                 || rates.current() < 0
