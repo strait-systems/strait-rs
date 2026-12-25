@@ -52,6 +52,15 @@ pub(crate) struct ScaleConversion {
     multiply: bool,
 }
 impl ScaleConversion {
+    pub(crate) const IDENTITY: Self = Self {
+        factor: 1,
+        multiply: true,
+    };
+
+    pub(crate) fn is_identity(self) -> bool {
+        self.factor == 1
+    }
+
     fn convert(self, mantissa: i64) -> Result<u128, NumericError> {
         let value = u128::try_from(mantissa).map_err(|_| NumericError::InvalidValue)?;
         if self.multiply {
@@ -85,6 +94,9 @@ pub struct Price {
     units: u128,
 }
 impl Price {
+    /// One internal price unit at the enclosing scale.
+    pub(super) const MIN_POSITIVE: Self = Self { units: 1 };
+
     pub fn from_sbe(mantissa: i64, exponent: i8, scale: Scale) -> Result<Self, NumericError> {
         Self::from_units(scale.convert(mantissa, exponent)?)
     }
@@ -115,6 +127,8 @@ pub struct Quantity {
     units: u128,
 }
 impl Quantity {
+    pub(super) const ZERO: Self = Self { units: 0 };
+
     pub fn from_sbe(mantissa: i64, exponent: i8, scale: Scale) -> Result<Self, NumericError> {
         Ok(Self {
             units: scale.convert(mantissa, exponent)?,

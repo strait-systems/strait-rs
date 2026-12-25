@@ -79,8 +79,11 @@ src/
 ├── lib.rs
 ├── market_data.rs              # Shared identity, numeric types, and book actions
 ├── market_data/
+│   ├── action.rs               # Borrowed snapshot and update batches
+│   ├── buffer.rs               # Reusable bid and ask storage
 │   ├── instrument.rs           # Setup catalog, compact IDs, units and precision
-│   └── numeric.rs              # Exact prices, quantities, scales, and levels
+│   ├── numeric.rs              # Exact prices, quantities, scales, and levels
+│   └── snapshot.rs             # Snapshot validation and construction
 ├── runtime.rs                  # Dedicated worker lifecycle and placement
 ├── runtime/
 │   ├── worker.rs
@@ -243,6 +246,25 @@ and can repeat after a rebuild. Before switching catalogs, stop and join
 the old producers and writers, discard their queued inputs and retire their
 views. Consumers holding an old view must retain its original metadata.
 Never look up an old ID in the replacement catalog.
+
+### Ordered Book Actions
+
+The writer passes one [BookAction](../src/market_data/action.rs) per accepted
+batch in sequence order. Actions borrow bounded decoder storage until synchronous
+application completes. The book checks the catalog-local ID and both scales
+before mutation.
+
+Snapshots replace both sides, including empty sides. They require positive
+quantities, strictly descending bids, strictly ascending asks and a best bid
+below the best ask when both exist. Reject invalid or oversized batches
+without exposing partial results.
+
+Apply updates in input order on each side, including repeated prices. Positive
+quantities set absolute amounts, zero deletes a price if present, and omitted
+prices remain unchanged. Check the spread after the entire batch.
+
+Bind validated snapshots and updates in constant time without rescanning or
+copying levels. Target zero heap operations during action construction and drop.
 
 ### Book Ownership
 

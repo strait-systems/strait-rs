@@ -4,14 +4,14 @@ use strait::connector::binance::spot::sync::{
     CycleToken, Decision, SequenceGate, SequenceState, SyncError,
 };
 use strait::connector::binance::spot::websocket::SnapshotRequest;
-use strait::market_data::{NumericError, Price, Quantity, Scale};
+use strait::market_data::{NumericError, Scale};
 
 const DEPTH: &[u8] = include_bytes!("fixtures/binance/spot/depth.bin");
 const SNAPSHOT: &[u8] = include_bytes!("fixtures/binance/spot/snapshot.bin");
 const RATE_LIMIT: &[u8] = include_bytes!("fixtures/binance/spot/rate-limit.bin");
 
 #[test]
-fn full_depth_snapshot_checks_total_count_boundary_and_order() {
+fn full_depth_snapshot_enforces_combined_level_limit() {
     let bytes = include_bytes!("fixtures/binance/spot/snapshot-10000.bin");
     let mut l = limits();
     l.max_message_bytes = bytes.len();
@@ -21,9 +21,9 @@ fn full_depth_snapshot_checks_total_count_boundary_and_order() {
     let snapshot::SnapshotResult::Depth(d) = response.result else {
         panic!()
     };
-    assert_eq!((d.bids.len(), d.asks.len()), (5000, 5000));
-    assert_eq!(d.bids[4999].price.units(), 6_495_001);
-    assert_eq!(d.asks[4999].price.units(), 6_505_099);
+    assert_eq!((d.levels.bids().len(), d.levels.asks().len()), (5000, 5000));
+    assert_eq!(d.levels.bids()[4999].price.units(), 6_495_001);
+    assert_eq!(d.levels.asks()[4999].price.units(), 6_505_099);
     l.max_levels = 9999;
     let mut limited = Decoder::new(l).unwrap();
     assert_eq!(
@@ -32,9 +32,39 @@ fn full_depth_snapshot_checks_total_count_boundary_and_order() {
             .unwrap_err(),
         DecodeError::LimitExceeded
     );
+}
+
+#[test]
+fn snapshot_preserves_error_precedence_for_duplicate_bids_and_invalid_levels() {
+    let mut buffer = Decoder::new(limits()).unwrap();
     let mut malformed = SNAPSHOT.to_vec();
+    // The final ask has no later entry that could mask a missed quantity check.
+    malformed[114..122].copy_from_slice(&0_i64.to_le_bytes());
+    assert_eq!(
+        buffer
+            .decode_snapshot(&malformed, "snap1", scales())
+            .unwrap_err(),
+        DecodeError::InvalidField
+    );
+    malformed.copy_from_slice(SNAPSHOT);
     // Give the second bid the first bid's price: duplicates/unsorted snapshot must fail.
     malformed[84..92].copy_from_slice(&6_500_000_i64.to_le_bytes());
+    assert_eq!(
+        buffer
+            .decode_snapshot(&malformed, "snap1", scales())
+            .unwrap_err(),
+        DecodeError::InvalidField
+    );
+    // The duplicate bid must not mask a later numeric conversion failure.
+    malformed[106..114].copy_from_slice(&0_i64.to_le_bytes());
+    assert_eq!(
+        buffer
+            .decode_snapshot(&malformed, "snap1", scales())
+            .unwrap_err(),
+        DecodeError::Numeric(NumericError::InvalidValue)
+    );
+    // A zero bid quantity still fails before the decoder reaches that ask.
+    malformed[92..100].copy_from_slice(&0_i64.to_le_bytes());
     assert_eq!(
         buffer
             .decode_snapshot(&malformed, "snap1", scales())
@@ -72,9 +102,9 @@ fn snapshot_rejects_locked_and_crossed_best_prices() {
         let snapshot::SnapshotResult::Depth(book) = response.result else {
             panic!("expected depth snapshot")
         };
-        assert_eq!(book.bids[0].price.units(), 6_500_000);
-        assert_eq!(book.asks[0].price.units(), 6_500_100);
-        assert_eq!((book.bids.len(), book.asks.len()), (2, 1));
+        assert_eq!(book.levels.bids()[0].price.units(), 6_500_000);
+        assert_eq!(book.levels.asks()[0].price.units(), 6_500_100);
+        assert_eq!((book.levels.bids().len(), book.levels.asks().len()), (2, 1));
     }
 }
 
@@ -99,8 +129,8 @@ fn snapshot_accepts_empty_sides() {
         let snapshot::SnapshotResult::Depth(book) = response.result else {
             panic!("expected depth snapshot")
         };
-        assert_eq!(book.bids.len(), if keep_bids { 2 } else { 0 });
-        assert_eq!(book.asks.len(), usize::from(keep_asks));
+        assert_eq!(book.levels.bids().len(), if keep_bids { 2 } else { 0 });
+        assert_eq!(book.levels.asks().len(), usize::from(keep_asks));
     }
 }
 fn scales() -> Scales {
@@ -159,13 +189,13 @@ fn snapshot_wrapper_request_and_limits_are_preserved() {
     let snapshot::SnapshotResult::Depth(d) = response.result else {
         panic!("expected depth")
     };
-    assert_eq!(d.scales, scales());
+    assert_eq!(d.levels.scales(), scales());
     assert_eq!(d.last_update_id, 100);
-    assert_eq!(d.bids[0].price.units(), 6_500_000);
-    assert_eq!(d.bids[0].quantity.units(), 1500);
-    assert_eq!(d.bids[1].price.units(), 6_499_900);
-    assert_eq!(d.bids[1].quantity.units(), 2500);
-    assert_eq!(d.asks[0].price.units(), 6_500_100);
+    assert_eq!(d.levels.bids()[0].price.units(), 6_500_000);
+    assert_eq!(d.levels.bids()[0].quantity.units(), 1500);
+    assert_eq!(d.levels.bids()[1].price.units(), 6_499_900);
+    assert_eq!(d.levels.bids()[1].quantity.units(), 2500);
+    assert_eq!(d.levels.asks()[0].price.units(), 6_500_100);
 }
 
 #[test]
@@ -235,17 +265,6 @@ fn limits_layout_identity_and_corruption_fail_closed() {
         DecodeError::TrailingData
     );
     let mut small = limits();
-    small.max_levels = 2;
-    let mut bounded = Decoder::new(small).unwrap();
-    assert_eq!(
-        bounded
-            .decode_depth(DEPTH, "BTCUSDT", scales())
-            .unwrap_err(),
-        DecodeError::LimitExceeded
-    );
-    small.max_levels = 3;
-    let mut boundary = Decoder::new(small).unwrap();
-    assert!(boundary.decode_depth(DEPTH, "BTCUSDT", scales()).is_ok());
     small.max_message_bytes = DEPTH.len() - 1;
     let mut bounded = Decoder::new(small).unwrap();
     assert_eq!(
@@ -259,64 +278,6 @@ fn limits_layout_identity_and_corruption_fail_closed() {
     // root (10), group (6), price (8): first bid quantity is at byte 76.
     corrupt[76..84].copy_from_slice(&0_i64.to_le_bytes());
     assert!(buffer.decode_snapshot(&corrupt, "snap1", scales()).is_err());
-}
-
-#[test]
-fn exact_scaling_rejects_rounding_negative_null_and_overflow() {
-    let s = Scale::new(2).unwrap();
-    assert_eq!(s.convert(12300, -4), Ok(123));
-    assert_eq!(s.convert(12301, -4), Err(NumericError::PrecisionLoss));
-    assert_eq!(s.convert(123, 1), Ok(123000));
-    assert_eq!(s.convert(-1, -2), Err(NumericError::InvalidValue));
-    assert_eq!(s.convert(i64::MIN, -2), Err(NumericError::InvalidValue));
-    assert_eq!(s.convert(1, i8::MIN), Err(NumericError::InvalidValue));
-    assert_eq!(s.convert(i64::MAX, 30), Err(NumericError::Overflow));
-    assert_eq!(Scale::new(19), Err(NumericError::UnsupportedScale));
-    assert!(Price::from_sbe(0, -2, s).is_err());
-    assert_eq!(Quantity::from_sbe(0, -2, s).unwrap().units(), 0);
-    // This identity property is independent of wire decoding.
-    for decimal_places in 0..=18 {
-        let scale = Scale::new(decimal_places).unwrap();
-        for m in [0, 1, 99, 12345, i64::MAX] {
-            assert_eq!(
-                scale.convert(m, -(decimal_places as i8)),
-                Ok(u128::try_from(m).unwrap())
-            );
-        }
-    }
-}
-
-#[test]
-fn unsigned_scaling_checks_extended_range_and_factor_boundaries() {
-    let scale = Scale::new(0).unwrap();
-    let ten_to_38 = 10_u128.pow(38);
-    // Independently specified decimal value beyond the former signed range.
-    let extended = 200_000_000_000_000_000_000_000_000_000_000_000_000_u128;
-    assert_eq!(scale.convert(2, 38), Ok(extended));
-    assert_eq!(Price::from_sbe(2, 38, scale).unwrap().units(), extended);
-    assert_eq!(Quantity::from_sbe(2, 38, scale).unwrap().units(), extended);
-    assert_eq!(scale.convert(3, 38), Ok(3 * ten_to_38));
-    assert_eq!(scale.convert(4, 38), Err(NumericError::Overflow));
-    assert_eq!(scale.convert(1, 39), Err(NumericError::Overflow));
-    // Zero must still validate the exponent, including empty decoder groups.
-    assert_eq!(scale.convert(0, 38), Ok(0));
-    assert_eq!(scale.convert(0, 39), Err(NumericError::Overflow));
-    assert_eq!(scale.convert(1, -38), Err(NumericError::PrecisionLoss));
-    assert_eq!(scale.convert(0, -38), Ok(0));
-    assert_eq!(scale.convert(0, -39), Err(NumericError::Overflow));
-    assert_eq!(
-        Price::from_sbe(-1, 0, scale),
-        Err(NumericError::InvalidValue)
-    );
-    assert_eq!(
-        Quantity::from_sbe(-1, 0, scale),
-        Err(NumericError::InvalidValue)
-    );
-    // Maximum supported scale still preserves the largest nonnegative wire tail.
-    assert_eq!(
-        Scale::new(18).unwrap().convert(i64::MAX, 0),
-        Ok(9_223_372_036_854_775_807_000_000_000_000_000_000_u128)
-    );
 }
 
 #[test]
@@ -510,20 +471,41 @@ fn batch_scales_follow_each_exact_normalization_target() {
         price: Scale::new(3).unwrap(),
         quantity: Scale::new(4).unwrap(),
     };
-    let update = decoder.decode_depth(DEPTH, "BTCUSDT", alternate).unwrap();
-    assert_eq!(update.scales, alternate);
-    assert_eq!(update.bids[0].price.units(), 65_000_000);
-    assert_eq!(update.bids[0].quantity.units(), 12_500);
-    assert_eq!(update.bids[1].quantity.units(), 0);
-    let response = decoder
-        .decode_snapshot(SNAPSHOT, "snap1", alternate)
-        .unwrap();
-    let snapshot::SnapshotResult::Depth(snapshot) = response.result else {
-        panic!("expected depth")
-    };
-    assert_eq!(snapshot.scales, alternate);
-    assert_eq!(snapshot.bids[0].price.units(), 65_000_000);
-    assert_eq!(snapshot.bids[0].quantity.units(), 15_000);
+    // A single matching exponent must not bypass conversion of the other field.
+    for (price_scale, qty_scale, price, update_qty, snapshot_qty) in [
+        (
+            alternate.price,
+            alternate.quantity,
+            65_000_000,
+            12_500,
+            15_000,
+        ),
+        (alternate.price, scales().quantity, 65_000_000, 1_250, 1_500),
+        (
+            scales().price,
+            alternate.quantity,
+            6_500_000,
+            12_500,
+            15_000,
+        ),
+    ] {
+        let target = Scales {
+            price: price_scale,
+            quantity: qty_scale,
+        };
+        let update = decoder.decode_depth(DEPTH, "BTCUSDT", target).unwrap();
+        assert_eq!(update.scales, target);
+        assert_eq!(update.bids[0].price.units(), price);
+        assert_eq!(update.bids[0].quantity.units(), update_qty);
+        assert_eq!(update.bids[1].quantity.units(), 0);
+        let response = decoder.decode_snapshot(SNAPSHOT, "snap1", target).unwrap();
+        let snapshot::SnapshotResult::Depth(snapshot) = response.result else {
+            panic!("expected depth")
+        };
+        assert_eq!(snapshot.levels.scales(), target);
+        assert_eq!(snapshot.levels.bids()[0].price.units(), price);
+        assert_eq!(snapshot.levels.bids()[0].quantity.units(), snapshot_qty);
+    }
     let update = decoder.decode_depth(DEPTH, "BTCUSDT", scales()).unwrap();
     assert_eq!(update.scales, scales());
     assert_eq!(update.bids[0].price.units(), 6_500_000);

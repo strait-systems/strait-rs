@@ -7,8 +7,8 @@ Order entry, private accounts, strategies and risk management are outside scope.
 
 ## Start here
 
-- **Run the current code.** [Replay Spot fixtures](engineering/testing.md#offline-spot-sbe)
-  and check the limits of the local measurements.
+- **Run the current code.** [Replay Spot fixtures](engineering/testing.md#spot-sbe)
+  and run [component benchmarks](engineering/testing.md#component-benchmarks).
 - **Understand the design.** [Architecture](architecture.md) maps the proposed
   data flow, state ownership and worker lifecycle to Rust modules.
 - **Plan a contribution.** The [roadmap](roadmap.md) tracks the remaining work,

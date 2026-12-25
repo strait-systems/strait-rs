@@ -26,7 +26,8 @@ WebSocket API SBE snapshot session. This choice still needs comparison with
 warmed HTTP. The [Spot core](../../../../src/connector/binance/spot.rs) only
 decodes messages and validates sequence actions offline. The
 [replay](../../../../examples/spot_replay.rs) simulates application without
-updating a book. See [tests and measurements](../../../../docs/engineering/testing.md#offline-spot-sbe).
+updating a book. See [offline checks](../../../../docs/engineering/testing.md#spot-sbe) and
+[benchmarks](../../../../docs/engineering/testing.md#component-benchmarks).
 
 ## Protocol Sources and Supported Layouts
 
@@ -96,4 +97,4 @@ Keep borrowed views within the lifetime of the input and decoder. Prices and
 quantities compare integer units only. Keep levels with their instrument and
 batch scales, validate both scales on application and rebuild or convert exactly
 before changing scales. See [numeric types](../../../../src/market_data/numeric.rs)
-and [decoder storage](../../../../src/connector/binance/spot/sbe.rs).
+and [decoder storage](../../../../src/market_data/buffer.rs).
