@@ -21,6 +21,9 @@ applicable measurement/acceptance sections of `docs/engineering/testing.md`. `do
 defines phase deliverables. Docs are the canonical detailed contract: reference
 rather than duplicate them in skills or invent stronger numerical guarantees.
 
+Keep documentation concise by updating existing sections, linking to the source
+of truth, and removing obsolete or redundant details.
+
 ## Mandatory Invariants
 
 - One logical writer per instrument owns book mutation, sequence/sync/cycle state,
@@ -71,6 +74,7 @@ build benchmark targets as they land. The first implemented hot-path component
 includes a runnable benchmark, fixture/seed, commands, and initial baseline/profile.
 Relevant changes include before/after evidence; retain user changes when choosing
 baselines. Apply independent reference-book tests to storage optimizations.
+Follow [performance evidence retention](docs/engineering/testing.md#performance-evidence).
 
 Resolve definite violations within the authorized implementation scope and repeat
 only relevant checks. A review-only request reports findings without editing. Missing

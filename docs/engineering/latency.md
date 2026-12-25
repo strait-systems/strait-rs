@@ -239,6 +239,11 @@ Measure timestamp/tracing/metrics overhead with instrumentation enabled and disa
 
 ## Regression Policy
 
+Prioritize optimizations by call frequency, absolute cost, and end-to-end tail
+impact. Compare small differences with run-to-run variation. On infrequent paths,
+prefer simpler code when correctness, recovery, and latency budgets hold.
+Record accepted tradeoffs in the PR and reserve roadmap items for unresolved work.
+
 Benchmarking and profiling continue throughout development. Follow the
 [measurement workflow and evaluation criteria](testing.md#continuous-benchmarking-and-profiling)
 for baselines, targeted profiles, repeated comparisons, and review evidence.

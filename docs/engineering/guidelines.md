@@ -108,6 +108,10 @@ instructions, branch misses, cache misses, migrations, and context switches to e
 costs. Counter availability and measurement overhead must be recorded; unsupported
 counters are gaps, not zero values. Process-wide CPU percentage alone is insufficient.
 
+Do setup work once per configuration, message-wide work once per message, and
+group-wide work once per group. Reuse results only while their inputs and
+assumptions remain valid. Preserve trust-boundary, per-value and state-dependent checks.
+
 Avoid repeated parsing, rescanning/rebuilding the full book for best bid/ask, and
 unnecessary per-level tasks or repeated conversions. State algorithmic cost as a
 function of update size and maintained depth, then measure small and large cases.
