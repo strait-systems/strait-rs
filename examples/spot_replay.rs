@@ -37,8 +37,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         println!(
             "snapshot action: {} bids, {} asks",
-            snapshot.bids.len(),
-            snapshot.asks.len()
+            snapshot.levels.bids().len(),
+            snapshot.levels.asks().len()
         );
     }
     let update = storage.decode_depth(

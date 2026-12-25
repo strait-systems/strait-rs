@@ -107,21 +107,30 @@ fn protocol(c: &mut Criterion) {
             black_box((update.last_update_id, update.bids, update.asks));
         })
     });
-    c.bench_function("spot_sbe/ws_snapshot_10000_levels", |b| {
-        b.iter(|| {
-            black_box(
-                storage
-                    .decode_snapshot(
-                        black_box(include_bytes!(
-                            "../tests/fixtures/binance/spot/snapshot-10000.bin"
-                        )),
-                        "snap1",
-                        scales,
-                    )
-                    .unwrap(),
-            );
-        })
-    });
+    let scaled = Scales {
+        price: Scale::new(3).unwrap(),
+        quantity: Scale::new(4).unwrap(),
+    };
+    for (name, target) in [
+        ("spot_sbe/ws_snapshot_10000_levels", scales),
+        ("spot_sbe/ws_snapshot_10000_scaled", scaled),
+    ] {
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                black_box(
+                    storage
+                        .decode_snapshot(
+                            black_box(include_bytes!(
+                                "../tests/fixtures/binance/spot/snapshot-10000.bin"
+                            )),
+                            "snap1",
+                            target,
+                        )
+                        .unwrap(),
+                );
+            })
+        });
+    }
 }
 criterion_group!(benches, protocol);
 criterion_main!(benches);

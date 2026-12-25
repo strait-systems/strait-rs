@@ -17,8 +17,8 @@ Type design, crate selection, strings/copies, allocation/reclamation, CPU and sy
 costs, queueing, task handoffs, and publication are part of the latency budget. **Single writer per instrument** is the default
 mutation model. High-frequency production use is the acceptance target, not a
 claim about the current implementation.
-Numerical targets will be set from reproducible baselines on documented hardware;
-only local decoder microbenchmarks exist, not integrated latency results.
+Numerical targets will be set from reproducible baselines on documented hardware.
+Local microbenchmarks cover Spot SBE decoding and book action construction.
 See [latency requirements](docs/engineering/latency.md).
 The [Day 0 contract](docs/engineering/latency.md#day-0-operating-contract) fixes environment,
 load, freshness, resource limits, and evidence required with each implementation.
@@ -33,8 +33,8 @@ The first implemented component is the **offline Spot SBE protocol core**:
 - **Explicit sequence acceptance:** the gate advances only after the writer’s synchronous book operation succeeds.
 
 See the [Spot protocol and fixtures](tests/fixtures/binance/spot/README.md#offline-protocol) and
-[performance evidence](docs/engineering/testing.md#offline-spot-sbe).
-Local microbenchmarks exist; integrated throughput and p99/p99.9 remain unmeasured.
+[offline benchmarks](docs/engineering/testing.md#component-benchmarks).
+Integrated throughput and p99/p99.9 latency remain unmeasured.
 
 ## Initial Scope
 

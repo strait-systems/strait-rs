@@ -24,6 +24,12 @@ Tests should cover both normal operation and failure paths.
 
 Where possible, local book state will be verified against known exchange snapshots or expected replay results.
 
+## Test organization
+
+Keep unit tests beside the implementation in `src/` and group integration tests
+in `tests/` by public behavior. Cover both layers only when they catch distinct
+regressions.
+
 ## Continuous Benchmarking and Profiling
 
 Benchmarking and profiling are part of development from the first implemented
@@ -98,18 +104,23 @@ assumed. A missed budget requires a fix or an explicitly reviewed tradeoff.
 
 ### Harnesses, Tools, and Artifacts
 
-`criterion` is available for component benchmarks. `benches/spot_sbe.rs` exercises
-the implemented Spot readers; offline probe and smoke commands are documented in
-[Spot SBE](#offline-spot-sbe). Other component/integrated harnesses remain unimplemented.
+See [offline checks and benchmarks](#offline-checks-and-benchmarks) for the
+Spot SBE and book action workloads.
+
 The integrated harness must provide independent arrivals, per-message/view timing,
 and distributions as specified in [latency requirements](latency.md). Choose CPU,
 allocation, and scheduler profilers appropriate to the platform and question,
 recording their versions and capture commands rather than mandating a single tool.
 
-As harnesses land, keep reproducible benchmark definitions under `benches/` and
-record exact run/profile commands with their workloads. Store large raw results and
-profiles as linked CI artifacts or local artifacts; keep concise milestone summaries
-and accepted budgets in documentation. A performance-sensitive PR should provide:
+### Performance Evidence
+
+Keep benchmarks in `benches/` and raw captures locally or in linked CI artifacts.
+Record the initial baseline and profile in the implementation PR. Summarize
+comparisons and decisions in each PR so they remain clear after artifacts expire.
+Link unresolved regressions to the [roadmap](../roadmap.md) or an issue with
+the workload, observed change and remaining checks.
+
+Include the following evidence in performance-sensitive PRs.
 
 - Baseline/candidate commits, question, workload/seed, exact commands, and environment.
 - Before/after latency distributions and run variability, achieved load, queue age,
@@ -275,7 +286,9 @@ Repeat integrated cases with arrivals independent of completion and report the
 | Snapshot installation and replay under live load | Replay yields between updates, no premature Live view escapes and healthy peer latency stays within agreed budgets. |
 | Hot and quiet instruments on one reader | Preserve FIFO order and report each instrument's latency against its isolated baseline. |
 
-## Offline Spot SBE
+## Offline Checks and Benchmarks
+
+### Spot SBE
 
 Use the [synthetic fixtures and protocol rules](../../tests/fixtures/binance/spot/README.md)
 to check the [decoder](../../src/connector/binance/spot/sbe.rs) and
@@ -288,13 +301,12 @@ cargo run --locked --example spot_replay
 cargo run --locked --release --example spot_fuzz_smoke
 # Compare the digest output from the same helper against a retained baseline build.
 cargo run --locked --release --example spot_codec_digest
-cargo bench --locked --bench spot_sbe -- --sample-size 30 --warm-up-time 1 --measurement-time 2
 cargo run --locked --release --example spot_profile -- 1
 ```
 
 [The fuzz smoke test](../../examples/spot_fuzz_smoke.rs) mutates every byte through all 256 values in the three small
 fixtures and runs 20,000 fixed-seed random cases up to 8191 bytes, including numeric
-conversions. It is a runnable bounded smoke target, **not coverage-guided libFuzzer**.
+conversions. Coverage is limited to these bounded cases.
 Longer coverage-guided campaigns and minimized real-input regressions are pending.
 
 On macOS, after building the release probe, capture CPU separately from baseline runs:
@@ -307,30 +319,15 @@ spot_probe_pid=$!
 wait "$spot_probe_pid"
 ```
 
-### Local decoder comparison
+### Component benchmarks
 
-The migration to generated accessors produced these Criterion iteration
-estimates on macOS x86_64 with Rust 1.97.1, default optimized profiles and
-the settings above. Small snapshots and errors regressed. CPU frequency and
-background load were uncontrolled. These measurements exclude live I/O,
-queueing and publication.
+Run the [Spot decoder](../../benches/spot_sbe.rs) and
+[book action](../../benches/book_actions.rs) workloads from the repository root.
+Book actions use normalized, resident levels. Spot cases include decoding.
+Snapshot benchmarks cover both matching and rescaled precision.
+Use the same settings for each revision and run profiling separately.
 
-| Workload | Starting baseline 1 | Starting baseline 2 | Final full run | Final snapshot repeat |
-| --- | --- | --- | --- | --- |
-| Depth, 3 levels | 65.749 ns | 63.721 ns | 63.782 ns | — |
-| Snapshot, 3 levels | 99.620 ns | 92.504 ns | 137.01 ns | 118.80 ns |
-| Rate-limit error | 70.851 ns | 69.102 ns | 82.781 ns | — |
-| Depth, 128 levels | 1.0036 us | 1.0438 us | 0.94457 us | — |
-| Snapshot, 10,000 levels | 84.466 us | 81.823 us | 75.483 us | 68.812 us |
-
-The small-fixture probe reserved 16 levels in one 512-byte allocation and
-freed it on cleanup. It observed no warmed allocations, reallocations or frees.
-Large-snapshot memory costs remain unmeasured. CPU sampling failed due to
-inspection permissions. Real captures, coverage-guided fuzzing and integrated
-tail latency on reference hardware remain outstanding.
-
-The comparison used a temporary baseline build unavailable in this checkout.
-The commands above reproduce the current workload only. For the original
-experiment history and review notes, use
-`git show e379a7a:docs/spot-sbe-baseline.md` and
-`git show e379a7a:docs/spot-sbe-generated.md`.
+```sh
+cargo bench --locked --bench spot_sbe --bench book_actions -- --sample-size 30 --warm-up-time 1 --measurement-time 2 --noplot
+cargo bench --locked --bench book_actions -- --profile-time 5
+```

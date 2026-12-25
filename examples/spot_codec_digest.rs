@@ -49,8 +49,8 @@ fn digest(decoder: &mut Decoder, input: &[u8], stream: bool, scales: Scales) -> 
             SnapshotResult::Depth(snapshot) => {
                 0u8.hash(&mut hash);
                 snapshot.last_update_id.hash(&mut hash);
-                levels(snapshot.bids, &mut hash);
-                levels(snapshot.asks, &mut hash);
+                levels(snapshot.levels.bids(), &mut hash);
+                levels(snapshot.levels.asks(), &mut hash);
             }
             SnapshotResult::Error(error) => {
                 1u8.hash(&mut hash);

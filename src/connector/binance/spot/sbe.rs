@@ -7,7 +7,9 @@
 //! `mantissa64`, `exponent8`, and the variable-length data composites.
 //! [SBE configuration and compatibility](https://github.com/binance/binance-spot-api-docs/blob/master/faqs/sbe_faq.md).
 
-use crate::market_data::{Level, NumericError, Price, Quantity, Scale, ScaleConversion};
+use crate::market_data::{
+    BufferError, Level, LevelBuffer, NumericError, Price, Quantity, ScaleConversion,
+};
 
 // Preserve the existing connector import path; scales are shared domain metadata.
 pub use crate::market_data::Scales;
@@ -64,7 +66,7 @@ impl Decoder {
     pub fn new(limits: DecodeLimits) -> Result<Self, DecodeError> {
         Ok(Self {
             limits,
-            levels: LevelBuffer::new(limits.max_levels)?,
+            levels: LevelBuffer::new(limits.max_levels).map_err(|_| DecodeError::LimitExceeded)?,
         })
     }
     pub fn limits(&self) -> DecodeLimits {
@@ -102,64 +104,25 @@ impl Decoder {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct LevelBuffer {
-    // Append bids first, then asks; never insert ahead of existing asks.
-    levels: Vec<Level>,
-    bid_count: usize,
+impl From<BufferError> for DecodeError {
+    fn from(error: BufferError) -> Self {
+        match error {
+            BufferError::Capacity => Self::LimitExceeded,
+            BufferError::Incomplete => Self::InvalidField,
+        }
+    }
 }
-impl LevelBuffer {
-    fn new(max_levels: usize) -> Result<Self, DecodeError> {
-        let mut levels = Vec::new();
-        levels
-            .try_reserve_exact(max_levels)
-            .map_err(|_| DecodeError::LimitExceeded)?;
 
-        // Best-effort write prefault without assuming a page size or a valid
-        // all-zero Level. Expose the initialized slice to the optimizer barrier
-        // before clearing it so the setup writes are not simply dead stores.
-        let scale = Scale::new(0)?;
-        let seed = Level {
-            price: Price::from_sbe(1, 0, scale)?,
-            quantity: Quantity::from_sbe(0, 0, scale)?,
-        };
-        levels.resize(max_levels, seed);
-        std::hint::black_box(levels.as_slice());
-        levels.clear();
-        Ok(Self {
-            levels,
-            bid_count: 0,
-        })
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.levels.clear();
-        self.bid_count = 0;
-    }
-    pub(crate) fn sides(&self) -> (&[Level], &[Level]) {
-        // Private invariant: clear resets the split; successful bid decoding
-        // sets it to len before asks append. Failed decoding clears both.
-        self.levels.split_at(self.bid_count)
-    }
-    /// Finish appending bids before any asks are appended.
-    pub(crate) fn finish_bids(&mut self) {
-        self.bid_count = self.levels.len();
-    }
-
-    /// Append one level after the caller validates layout/count bounds.
-    #[inline]
-    pub(crate) fn push_level(
-        &mut self,
-        price: i64,
-        quantity: i64,
-        conversions: (ScaleConversion, ScaleConversion),
-    ) -> Result<(), DecodeError> {
-        self.levels.push(Level {
-            price: Price::from_prepared(price, conversions.0)?,
-            quantity: Quantity::from_prepared(quantity, conversions.1)?,
-        });
-        Ok(())
-    }
+#[inline]
+pub(super) fn decode_level(
+    price: i64,
+    quantity: i64,
+    conversions: (ScaleConversion, ScaleConversion),
+) -> Result<Level, DecodeError> {
+    Ok(Level {
+        price: Price::from_prepared(price, conversions.0)?,
+        quantity: Quantity::from_prepared(quantity, conversions.1)?,
+    })
 }
 
 /// Bounds/layout validation around generated accessors, not a field decoder.
@@ -231,39 +194,4 @@ pub(crate) fn update_id(value: i64) -> Result<i64, DecodeError> {
         return Err(DecodeError::InvalidField);
     }
     Ok(value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pre_touched_storage_starts_empty_and_reuses_its_allocation() {
-        for count in [0, 1, 10_000] {
-            let mut buffer = LevelBuffer::new(count).unwrap();
-            let ptr = buffer.levels.as_ptr();
-            let capacity = buffer.levels.capacity();
-            assert!(capacity >= count);
-            let conversion = Scale::new(0).unwrap().prepare(0).unwrap();
-            for _ in 0..2 {
-                assert_eq!(buffer.sides(), (&[][..], &[][..]));
-                for _ in 0..count {
-                    buffer.push_level(2, 3, (conversion, conversion)).unwrap();
-                }
-                buffer.finish_bids();
-                assert_eq!(buffer.sides().0.len(), count);
-                assert_eq!(buffer.levels.as_ptr(), ptr);
-                assert_eq!(buffer.levels.capacity(), capacity);
-                buffer.clear();
-            }
-        }
-    }
-
-    #[test]
-    fn impossible_capacity_fails_before_touching_storage() {
-        assert_eq!(
-            LevelBuffer::new(usize::MAX).unwrap_err(),
-            DecodeError::LimitExceeded
-        );
-    }
 }

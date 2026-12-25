@@ -101,7 +101,7 @@ Spot has a [deterministic mutation smoke program](../../examples/spot_fuzz_smoke
 and [generated sequence interval tests](../../tests/spot_protocol.rs).
 The [CI workflow](../../.github/workflows/ci.yml) runs the tests but does not
 explicitly run the smoke program's main function. Run the
-[smoke command](testing.md#offline-spot-sbe) for affected PRs and record the
+[smoke command](testing.md#spot-sbe) for affected PRs and record the
 result. Coverage-guided fuzzing, transport fault injection and long-running
 soak tests remain outstanding.
 

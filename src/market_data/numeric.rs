@@ -37,29 +37,46 @@ impl Scale {
         let factor = 10_u128
             .checked_pow(u32::from(shift.unsigned_abs()))
             .ok_or(NumericError::Overflow)?;
-        Ok(ScaleConversion {
-            factor,
-            multiply: shift >= 0,
-        })
+        let operation = if shift < 0 {
+            Operation::Divide(factor)
+        } else if let Ok(small) = u64::try_from(factor) {
+            Operation::Multiply(small)
+        } else {
+            Operation::MultiplyWide(factor)
+        };
+        Ok(ScaleConversion(operation))
     }
+}
+
+#[derive(Clone, Copy)]
+enum Operation {
+    Multiply(u64),
+    MultiplyWide(u128),
+    Divide(u128),
 }
 
 /// Checked conversion rule scoped to a batch's exponent and normalization target.
 /// Contains no level storage and never changes the interpretation of existing values.
 #[derive(Clone, Copy)]
-pub(crate) struct ScaleConversion {
-    factor: u128,
-    multiply: bool,
-}
+pub(crate) struct ScaleConversion(Operation);
+
 impl ScaleConversion {
+    pub(crate) const IDENTITY: Self = Self(Operation::Multiply(1));
+
+    pub(crate) fn is_identity(self) -> bool {
+        matches!(self.0, Operation::Multiply(1))
+    }
+
     fn convert(self, mantissa: i64) -> Result<u128, NumericError> {
         let value = u128::try_from(mantissa).map_err(|_| NumericError::InvalidValue)?;
-        if self.multiply {
-            value.checked_mul(self.factor).ok_or(NumericError::Overflow)
-        } else if value % self.factor == 0 {
-            Ok(value / self.factor)
-        } else {
-            Err(NumericError::PrecisionLoss)
+        match self.0 {
+            // A nonnegative i64 times a u64 needs at most 127 bits.
+            Operation::Multiply(factor) => Ok(value * u128::from(factor)),
+            Operation::MultiplyWide(factor) => {
+                value.checked_mul(factor).ok_or(NumericError::Overflow)
+            }
+            Operation::Divide(factor) if value.is_multiple_of(factor) => Ok(value / factor),
+            Operation::Divide(_) => Err(NumericError::PrecisionLoss),
         }
     }
 }
@@ -85,6 +102,9 @@ pub struct Price {
     units: u128,
 }
 impl Price {
+    /// One internal price unit at the enclosing scale.
+    pub(super) const MIN_POSITIVE: Self = Self { units: 1 };
+
     pub fn from_sbe(mantissa: i64, exponent: i8, scale: Scale) -> Result<Self, NumericError> {
         Self::from_units(scale.convert(mantissa, exponent)?)
     }
@@ -115,6 +135,8 @@ pub struct Quantity {
     units: u128,
 }
 impl Quantity {
+    pub(super) const ZERO: Self = Self { units: 0 };
+
     pub fn from_sbe(mantissa: i64, exponent: i8, scale: Scale) -> Result<Self, NumericError> {
         Ok(Self {
             units: scale.convert(mantissa, exponent)?,
