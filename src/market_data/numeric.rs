@@ -37,38 +37,46 @@ impl Scale {
         let factor = 10_u128
             .checked_pow(u32::from(shift.unsigned_abs()))
             .ok_or(NumericError::Overflow)?;
-        Ok(ScaleConversion {
-            factor,
-            multiply: shift >= 0,
-        })
+        let operation = if shift < 0 {
+            Operation::Divide(factor)
+        } else if let Ok(small) = u64::try_from(factor) {
+            Operation::Multiply(small)
+        } else {
+            Operation::MultiplyWide(factor)
+        };
+        Ok(ScaleConversion(operation))
     }
+}
+
+#[derive(Clone, Copy)]
+enum Operation {
+    Multiply(u64),
+    MultiplyWide(u128),
+    Divide(u128),
 }
 
 /// Checked conversion rule scoped to a batch's exponent and normalization target.
 /// Contains no level storage and never changes the interpretation of existing values.
 #[derive(Clone, Copy)]
-pub(crate) struct ScaleConversion {
-    factor: u128,
-    multiply: bool,
-}
+pub(crate) struct ScaleConversion(Operation);
+
 impl ScaleConversion {
-    pub(crate) const IDENTITY: Self = Self {
-        factor: 1,
-        multiply: true,
-    };
+    pub(crate) const IDENTITY: Self = Self(Operation::Multiply(1));
 
     pub(crate) fn is_identity(self) -> bool {
-        self.factor == 1
+        matches!(self.0, Operation::Multiply(1))
     }
 
     fn convert(self, mantissa: i64) -> Result<u128, NumericError> {
         let value = u128::try_from(mantissa).map_err(|_| NumericError::InvalidValue)?;
-        if self.multiply {
-            value.checked_mul(self.factor).ok_or(NumericError::Overflow)
-        } else if value % self.factor == 0 {
-            Ok(value / self.factor)
-        } else {
-            Err(NumericError::PrecisionLoss)
+        match self.0 {
+            // A nonnegative i64 times a u64 needs at most 127 bits.
+            Operation::Multiply(factor) => Ok(value * u128::from(factor)),
+            Operation::MultiplyWide(factor) => {
+                value.checked_mul(factor).ok_or(NumericError::Overflow)
+            }
+            Operation::Divide(factor) if value.is_multiple_of(factor) => Ok(value / factor),
+            Operation::Divide(_) => Err(NumericError::PrecisionLoss),
         }
     }
 }
