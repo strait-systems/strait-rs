@@ -7,7 +7,7 @@ and [offline benchmarks](engineering/testing.md#component-benchmarks).
 Runtime, session, L2 storage and USDⓈ-M are scaffolding. No live connector or
 integrated book has passed acceptance.
 
-**Next work** is to define immutable view metadata
+**Next work** is to record the operating contract
 in Phase 0. Worker lifecycle work in Phase 1 can proceed independently.
 
 ## Development principles
@@ -31,7 +31,7 @@ in Phase 0. Worker lifecycle work in Phase 1 can proceed independently.
 - [x] Define [exact prices, quantities, scales and levels](../src/market_data/numeric.rs).
 - [x] Identify [instruments](../src/market_data/instrument.rs) by venue, product and symbol with explicit units and precision.
 - [x] Define [snapshot replacement, absolute updates and zero-quantity deletion](../src/market_data/action.rs).
-- [ ] Define immutable view metadata for version, cycle, validity, freshness and timing.
+- [x] Define [immutable view metadata](../src/market_data/view.rs) for version, cycle, validity, freshness and timing.
 - [ ] Record the [operating contract](engineering/latency.md#day-0-operating-contract)
   for reference hardware, workloads, measurement boundaries and resource limits.
 

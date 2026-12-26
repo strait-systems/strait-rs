@@ -83,7 +83,8 @@ src/
 │   ├── buffer.rs               # Reusable bid and ask storage
 │   ├── instrument.rs           # Setup catalog, compact IDs, units and precision
 │   ├── numeric.rs              # Exact prices, quantities, scales, and levels
-│   └── snapshot.rs             # Snapshot validation and construction
+│   ├── snapshot.rs             # Snapshot validation and construction
+│   └── view.rs                 # Versioned metadata and local freshness checks
 ├── runtime.rs                  # Dedicated worker lifecycle and placement
 ├── runtime/
 │   ├── worker.rs
@@ -466,6 +467,32 @@ Consumers subscribe again and compare versions only within the same publisher
 lifetime.
 
 ### Consumer Views and Validity
+
+The shared [metadata](../src/market_data/view.rs) is implemented independently
+of delivery. Each writer keeps one `ViewVersions` across rebuilds. It supplies
+the current cycle, sequence validity, last accepted depth receipt, oldest queued
+receipt or queue status, and publication time. Exhausting the version counter
+requires closing the publisher. The writer advances the
+cycle and clears depth evidence in one operation before issuing the next view.
+It rejects late inputs by cycle and updates depth time only on acceptance,
+using the original receipt even during replay. Heartbeats and duplicates do
+not refresh it. The version counter never gates cycles.
+
+Freshness limits are immutable for the publisher lifetime. Subscription setup
+must capture `ViewVersions::limits()` once and expose that copy to consumers.
+Changing limits requires a new publisher and subscription. Retained views
+carry their computed window and can expire independently of the publisher.
+
+The writer computes the remaining time until the first queue, depth or view
+limit is exceeded. `freshness()` reports the original decision.
+`is_live_and_fresh_at(now)` compares elapsed time with that remaining duration
+and requires `Live`. The exact limit is inclusive. Missing or
+inconsistent timing yields `Unknown(UnknownReason)`. Depth evidence is checked
+before queue evidence. An observation before publication overrides both.
+Equal deadlines and limits already exceeded at publication prefer `Backlog`,
+then `DepthInactive`, then `ViewExpired`. Recovery timers remain independent
+of this single diagnostic. An empty queue is distinct from an
+unobserved queue. Only a new version can show that a backlog cleared.
 
 Each instrument has one logical latest view. Its writer publishes once per
 version, replacing the previous best bid, best ask and metadata together.

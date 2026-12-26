@@ -84,6 +84,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "2".to_owned())
         .parse()?;
     let duration = Duration::from_secs(seconds);
+    if std::env::args().nth(2).as_deref() == Some("views") {
+        return profile_views(duration);
+    }
     let limits = DecodeLimits {
         max_message_bytes: 4096,
         max_levels: 16,
@@ -152,5 +155,77 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cleanup = Instant::now();
     drop(storage);
     report("storage_cleanup", 1, cleanup.elapsed());
+    Ok(())
+}
+
+fn profile_views(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
+    use strait::market_data::{
+        CycleToken, Freshness, FreshnessLimits, Instrument, InstrumentCatalog, InstrumentKey,
+        Precision, Product, QuantityUnit, QueueEvidence, Validity, Venue, ViewMetadata,
+        ViewVersions,
+    };
+    let mut catalog = InstrumentCatalog::new(1);
+    let instrument = catalog.register(Instrument {
+        key: InstrumentKey {
+            venue: Venue::Binance,
+            product: Product::Spot,
+            symbol: "BTCUSDT",
+        },
+        precision: Precision::new(
+            Scales {
+                price: Scale::new(2)?,
+                quantity: Scale::new(3)?,
+            },
+            (1, -2),
+            (1, -3),
+        )?,
+        quantity_unit: QuantityUnit::BaseAsset,
+    })?;
+    let mut versions = ViewVersions::new(
+        instrument,
+        FreshnessLimits {
+            max_queue_age: Duration::from_millis(2),
+            max_depth_age: Duration::from_millis(10),
+            max_view_age: Duration::from_millis(5),
+        },
+    );
+    println!(
+        "layout: metadata_bytes={} freshness_bytes={} queue_bytes={}",
+        size_of::<ViewMetadata>(),
+        size_of::<Freshness>(),
+        size_of::<QueueEvidence>()
+    );
+    let cycle = CycleToken {
+        connection_generation: 1,
+        sync_cycle: 1,
+    };
+    let now = Instant::now();
+    let mut issue_and_read = || {
+        let view = versions
+            .next(
+                black_box(cycle),
+                Validity::Live,
+                Some(black_box(now)),
+                black_box(QueueEvidence::OldestReceivedAt(now)),
+                black_box(now),
+            )
+            .ok_or("version exhausted")?;
+        let snapshot = black_box(*black_box(&view));
+        black_box(snapshot.freshness_at(black_box(now)));
+        black_box(snapshot.is_live_and_fresh_at(black_box(now)));
+        Ok::<_, &'static str>(())
+    };
+    issue_and_read()?;
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let start = Instant::now();
+    let mut count = 0;
+    while start.elapsed() < duration {
+        for _ in 0..1000 {
+            issue_and_read()?;
+        }
+        count += 1000;
+    }
+    report("view_issue_copy_and_check", count, start.elapsed());
     Ok(())
 }

@@ -6,11 +6,7 @@
 //! SBE `firstBookUpdateId`/`lastBookUpdateId` correspond to JSON `U`/`u`;
 //! the snapshot supplies `lastUpdateId`. These are Spot rules, not USD-M `pu` rules.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CycleToken {
-    pub connection_generation: u64,
-    pub sync_cycle: u64,
-}
+pub use crate::market_data::CycleToken;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SequenceState {
