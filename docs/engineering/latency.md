@@ -34,8 +34,10 @@ apply. Changes to the reference environment establish a new labeled baseline.
 
 Sequence integrity and freshness are separate properties. `Live` means synchronized
 and sequence-valid, not necessarily timely. Publish a separate freshness status
-(`Fresh`, `Stale`, or `Unknown`) with its reason, timing metadata, and configured
-limits. A usable real-time view requires both `Live` and `Fresh`.
+(`Fresh`, `Stale`, or `Unknown`) with its reason and timing metadata. Expose
+the configured limits to consumers at [subscription setup](../architecture.md#consumer-views-and-validity).
+They remain fixed for the publisher lifetime and need not be copied into each
+view. A usable real-time view requires both `Live` and `Fresh`.
 
 Track reader-to-owner backlog age, age of the last accepted depth input, and age of
 the view at consumer observation using local monotonic time. Product-specific

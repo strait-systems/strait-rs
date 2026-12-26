@@ -325,7 +325,26 @@ Run the [Spot decoder](../../benches/spot_sbe.rs) and
 [book action](../../benches/book_actions.rs) workloads from the repository root.
 Book actions use normalized, resident levels. Spot cases include decoding.
 Snapshot benchmarks cover both matching and rescaled precision.
+The `view_metadata/` cases in the book action harness issue a version and
+check retained fresh and backlogged views separately. `copy_owned` copies one
+hot view. `read_owned` copies and checks each slot in a contiguous array of
+128, 4096 or 131072 identical fresh views, walking by 7919 slots modulo the
+array length. Compare time per element across working sets as a locality
+proxy. Each timed iteration covers the entire array. `mixed_4096` uses 2048
+synthetic symbols per product, one to four versions per writer, receipts
+spaced 1 µs apart by symbol and observation at 3 ms from the first receipt.
+Catalog registration and fixture allocation are outside timing. The fixture supplies
+monotonic timestamps outside the loop. Its queue, depth and view limits of
+2, 10 and 5 ms are test inputs only. Only `check_with_clock` reads the clock
+and uses an empty queue with unlimited depth and view ages. All cases exclude
+delivery and publisher health. Filter with `cargo bench --locked --bench book_actions -- view_metadata/`.
 Use the same settings for each revision and run profiling separately.
+
+Run `cargo run --locked --release --example spot_profile -- 2 views` to count
+heap operations across warmed issuance, one owned copy and both freshness
+checks on a live Spot view. The target is zero heap operations in this loop.
+For macOS CPU sampling use the command above with `spot_profile 6 views`
+and a 4-second sample.
 
 ```sh
 cargo bench --locked --bench spot_sbe --bench book_actions -- --sample-size 30 --warm-up-time 1 --measurement-time 2 --noplot

@@ -18,7 +18,7 @@ costs, queueing, task handoffs, and publication are part of the latency budget. 
 mutation model. High-frequency production use is the acceptance target, not a
 claim about the current implementation.
 Numerical targets will be set from reproducible baselines on documented hardware.
-Local microbenchmarks cover Spot SBE decoding and book action construction.
+Local microbenchmarks cover Spot SBE decoding, book actions and view metadata.
 See [latency requirements](docs/engineering/latency.md).
 The [Day 0 contract](docs/engineering/latency.md#day-0-operating-contract) fixes environment,
 load, freshness, resource limits, and evidence required with each implementation.
@@ -31,6 +31,10 @@ The first implemented component is the **offline Spot SBE protocol core**:
 - **Exact numerics:** checked integer prices/quantities, with conversion factors prepared once per batch.
 - **Reusable storage:** preallocate one level buffer and return borrowed views; the small-fixture probe records zero warmed heap allocations.
 - **Explicit sequence acceptance:** the gate advances only after the writer’s synchronous book operation succeeds.
+
+Shared [view metadata](src/market_data/view.rs) records the instrument, cycle,
+version and publication-time status. Consumers can recheck freshness without
+new input. Subscription delivery and publisher health checks remain planned.
 
 See the [Spot protocol and fixtures](tests/fixtures/binance/spot/README.md#offline-protocol) and
 [offline benchmarks](docs/engineering/testing.md#component-benchmarks).
