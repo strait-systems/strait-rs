@@ -6,6 +6,8 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use strait::market_data::{BookAction, ValidatedSnapshot};
 
+// Each batch contains `count` normalized levels across both sides.
+// Fixture construction, wire decoding and book mutation are outside the timings.
 fn batches(c: &mut Criterion) {
     let (_catalog, id, scales) = context();
     for count in [3, 128, 10000] {
@@ -16,6 +18,7 @@ fn batches(c: &mut Criterion) {
             .map(|i| level(6500100 + i, 2, scales))
             .collect();
         if count != 128 {
+            // Validate quantities, price ordering and spread, then build the action.
             c.bench_function(&format!("book_action/snapshot_{count}"), |b| {
                 b.iter(|| {
                     let snapshot =
@@ -25,12 +28,14 @@ fn batches(c: &mut Criterion) {
             });
         }
         if count == 10000 {
+            // Validate once so each iteration only binds the snapshot to its instrument.
             let snapshot = ValidatedSnapshot::new(scales, &bids, &asks).unwrap();
             c.bench_function("book_action/snapshot_validated_10000", |b| {
                 b.iter(|| BookAction::snapshot(id, black_box(snapshot)))
             });
         }
         if count != 10000 {
+            // Time borrowing both slices. The zero-quantity bid represents a deletion.
             bids[0] = level(6500000, 0, scales);
             c.bench_function(&format!("book_action/update_{count}"), |b| {
                 b.iter(|| BookAction::update(id, scales, black_box(&bids), black_box(&asks)))

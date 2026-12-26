@@ -104,6 +104,11 @@ assumed. A missed budget requires a fix or an explicitly reviewed tradeoff.
 
 ### Harnesses, Tools, and Artifacts
 
+When adding or changing a benchmark, include a brief English comment beside
+the case or group explaining what one iteration measures and which relevant
+steps fall outside the timed region. For related cases, explain what varies
+and why.
+
 See [offline checks and benchmarks](#offline-checks-and-benchmarks) for the
 Spot SBE and book action workloads.
 
