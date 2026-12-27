@@ -9,35 +9,17 @@ The project has a partial Spot protocol core and local decoder microbenchmarks.
 No integrated latency results or numerical guarantees exist yet. Measurement begins with the first hot-path implementation.
 Initial numerical budgets are agreed after integrated baselines, before expanding
 to multiple instruments. Budgets must state hardware, workload, and operating load.
+For each value pending measurement, record an owner and the milestone when
+it will be resolved. Pending values cannot establish acceptance.
 
-## Day 0 Operating Contract
-
-Before parallel connector implementation, agree on the following contract in
-Phase 0. Concrete values may initially be marked pending measurement, with an
-owner and milestone for resolution; pending values are not acceptance guarantees.
-
-| Contract | Required record | Resolution gate |
-| --- | --- | --- |
-| Reference environment | OS, CPU architecture/model, memory, runtime workers/task layout, Rust toolchain, build profile and compiler flags | Select before the first baseline; record actual settings with each run |
-| Workload | Per-product sustained/offered message rate, levels per update, maintained depth, instrument count, burst rate/duration, fixture or seed | Initial cases before the first relevant benchmark. Refine from representative feed data |
-| Latency and freshness | Measurement boundaries, queue-age and feed-inactivity policies, numerical tail-latency budgets | Semantics in Phase 0; configured freshness limits before integrated publication; measured budgets in Phase 5 |
-| Resource limits | Message/snapshot bytes, update levels, queue/buffer counts and retained bytes, maintained book size, concurrent recovery tasks | Policies in Phase 0; enforced values with each component |
-| Evidence | Runnable benchmark, correctness fixtures, profile commands, retained baseline and comparison report | Accompany the first hot-path implementation and relevant changes |
-
-Development machines may differ from the performance reference environment.
-Performance acceptance compares the same environment and configuration; do not
-combine results from different CPUs or build profiles into one regression series.
-Record CPU affinity, power settings, background load, and virtualization when they
-apply. Changes to the reference environment establish a new labeled baseline.
-
-### Freshness and Overload
+## Freshness and Overload
 
 Sequence integrity and freshness are separate properties. `Live` means synchronized
 and sequence-valid, not necessarily timely. Publish a separate freshness status
 (`Fresh`, `Stale`, or `Unknown`) with its reason and timing metadata. Expose
 the configured limits to consumers at [subscription setup](../architecture.md#consumer-views-and-validity).
-They remain fixed for the publisher lifetime and need not be copied into each
-view. A usable real-time view requires both `Live` and `Fresh`.
+Configure these limits before integrated publication and keep them fixed for
+the publisher lifetime. A usable real-time view requires both `Live` and `Fresh`.
 
 Track reader-to-owner backlog age, age of the last accepted depth input, and age of
 the view at consumer observation using local monotonic time. Product-specific
@@ -58,8 +40,9 @@ immediately. Never skip increments to catch up. Timeout/overload status must tra
 independently of a full depth queue, and watchdog checks must not depend solely on
 new depth arrivals. Record detection delay and state transitions in acceptance tests.
 
-### Memory and Input Limits
+## Memory and Input Limits
 
+Enforce limits as each component lands.
 Bound both item counts and retained bytes for asynchronous queues and synchronization
 buffers; variable-size messages can exhaust memory within a count limit. Enforce
 input limits before unbounded allocation wherever the transport/decoder permits.
@@ -223,19 +206,27 @@ no-silent-drop delivery, and invalidation/recovery semantics.
 
 ## Benchmark Workloads
 
-Benchmark Spot and USDⓈ-M independently using deterministic recorded or synthetic
-inputs. Include steady state, exchange-like bursts, varying depth-update sizes,
-multiple instruments, and slow consumers. Measure recovery and startup separately
-from live steady state, while also exercising their impact on other live books.
+Before each component’s first benchmark, define deterministic inputs for
+each supported product. Refine them against representative feed data.
+Benchmark Spot and USDⓈ-M independently. Include steady state, exchange-like
+bursts, varying depth-update sizes, multiple instruments and slow consumers.
+Measure recovery and startup separately from live steady state, and test
+their impact on other live books.
 
 Use an arrival schedule independent of processing completion for integrated load
 tests. Include scheduling delay and backlog, record offered versus achieved load,
 and avoid coordinated omission that makes an overloaded pipeline look fast.
 Microbenchmarks support diagnosis; integrated runs validate consumer-facing latency.
 
-Reports must include hardware/OS, Rust version, commit, release-build settings,
-runtime/task configuration, queue capacities, fixtures/seed, offered load, run
-length, warmup, sample count, histogram precision, and instrumentation configuration.
+Select a reference environment before establishing a baseline. Compare runs
+on the same hardware and configuration. Start a new baseline series when
+either changes. Record CPU affinity, power settings, background load and
+virtualization where applicable.
+
+Reports must include CPU model and architecture, memory, OS, Rust version,
+commit, build profile, compiler flags, runtime/task configuration, queue
+capacities, fixture or seed, offered load, burst rate and duration, run length,
+warmup, sample count, histogram precision and instrumentation configuration.
 Collect enough samples to interpret p99.9 and repeat runs to quantify variability.
 Measure timestamp/tracing/metrics overhead with instrumentation enabled and disabled.
 
