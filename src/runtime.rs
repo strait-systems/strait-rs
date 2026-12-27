@@ -1,8 +1,9 @@
-//! Execution resources for dedicated workers. The caller assigns worker roles.
-//!
-//! Module boundaries only. Execution and delivery are not implemented yet.
+//! One worker runs one pipeline on one OS thread. The session schedules its
+//! nonblocking depth readers, bounded local FIFOs and single writer together.
 
 mod affinity;
 mod memory;
 mod numa;
 mod worker;
+
+pub use worker::{JoinOutcome, PendingJoin, Startup, StopToken, Worker, WorkerExit};

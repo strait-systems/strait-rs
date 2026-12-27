@@ -26,6 +26,9 @@ of truth, and removing obsolete or redundant details.
 
 ## Mandatory Invariants
 
+- One Worker runs one [Pipeline](docs/architecture.md#pipeline-placement) on
+  one OS thread. Its depth readers and single writer share bounded local FIFOs,
+  one per reader. Reconnecting a reader keeps the pipeline worker alive.
 - One logical writer per instrument owns book mutation, sequence/sync/cycle state,
   and ordered publication. Readers/snapshot workers send inputs; consumers receive
   immutable views. No shared locked book or multi-writer replacement by default.
