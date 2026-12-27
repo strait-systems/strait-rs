@@ -1,6 +1,6 @@
 ---
 name: strait-contract-review
-description: Review Strait Rust code changes against its Day 0 production and single-writer contracts, including types, update flow, dependencies, correctness, freshness, and resource limits. Use during implementation or an explicit code review.
+description: Review Strait Rust code changes against its production and single-writer contracts, including types, update flow, dependencies, correctness, freshness, and resource limits. Use during implementation or an explicit code review.
 ---
 
 # Strait Contract Review

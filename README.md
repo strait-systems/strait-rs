@@ -20,8 +20,6 @@ claim about the current implementation.
 Numerical targets will be set from reproducible baselines on documented hardware.
 Local microbenchmarks cover Spot SBE decoding, book actions and view metadata.
 See [latency requirements](docs/engineering/latency.md).
-The [Day 0 contract](docs/engineering/latency.md#day-0-operating-contract) fixes environment,
-load, freshness, resource limits, and evidence required with each implementation.
 
 ## High-frequency & Low-latency Design
 
