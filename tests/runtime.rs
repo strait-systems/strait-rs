@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use strait::runtime::{Startup, StopToken, Worker, WorkerExit};
+use strait::runtime::{Placement, PlacementError, Startup, StopToken, Worker, WorkerExit};
 
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(5)
@@ -26,6 +26,7 @@ fn partial_startup_preserves_both_outcomes() {
         active_pipeline.startup_until(startup_deadline),
         Startup::Ready
     );
+    assert_eq!(active_pipeline.placement(), Some(&Placement::Inherited));
     let mut failed_pipeline = Worker::spawn(|_| {
         Err::<fn(&StopToken) -> Result<(), &'static str>, _>("initialization failed")
     })
@@ -149,5 +150,55 @@ fn join_timeout_retains_handle_through_thread_local_cleanup() {
     assert_eq!(failure, RecvTimeoutError::Timeout);
     release.send(()).unwrap();
     let outcome = pending.wait_until(deadline()).unwrap();
+    assert_eq!(outcome.unwrap(), WorkerExit::Finished(Ok(())));
+}
+
+#[test]
+fn required_placement_failure_skips_initialization_and_remains_joinable() {
+    #[cfg(target_os = "linux")]
+    let (cpu, expected) = (usize::MAX, PlacementError::OutOfRange);
+    #[cfg(not(target_os = "linux"))]
+    let (cpu, expected) = (0, PlacementError::Unsupported);
+
+    let mut worker = Worker::<()>::spawn_on_cpu::<fn(&StopToken) -> Result<(), ()>>(cpu, |_| {
+        panic!("initializer ran despite placement failure")
+    })
+    .unwrap();
+    assert_eq!(worker.startup_until(deadline()), Startup::Exited);
+    assert_eq!(worker.placement(), None);
+    let outcome = worker.shutdown().unwrap().wait_until(deadline()).unwrap();
+    assert_eq!(outcome.unwrap(), WorkerExit::PlacementFailed(expected));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn placement_is_effective_before_initialization_and_local_to_the_worker() {
+    fn allowed_cpus() -> Vec<usize> {
+        // SAFETY: The initialized mask is writable for its entire size.
+        // Each bit lookup is bounded by the platform mask capacity.
+        unsafe {
+            let mut mask: libc::cpu_set_t = std::mem::zeroed();
+            assert_eq!(libc::sched_getaffinity(0, size_of_val(&mask), &mut mask), 0);
+            (0..libc::CPU_SETSIZE as usize)
+                .filter(|&cpu| libc::CPU_ISSET(cpu, &mask))
+                .collect()
+        }
+    }
+
+    let inherited = allowed_cpus();
+    let target = *inherited.last().unwrap();
+    let mut worker = Worker::spawn_on_cpu(target, move |_| {
+        assert_eq!(allowed_cpus(), [target]);
+        // SAFETY: This call only samples the calling thread's CPU.
+        assert_eq!(unsafe { libc::sched_getcpu() } as usize, target);
+        Ok(park_until_stopped)
+    })
+    .unwrap();
+    assert_eq!(worker.startup_until(deadline()), Startup::Ready);
+    assert!(
+        matches!(worker.placement(), Some(Placement::Pinned { logical_cpu, .. }) if *logical_cpu == target)
+    );
+    assert_eq!(allowed_cpus(), inherited);
+    let outcome = worker.shutdown().unwrap().wait_until(deadline()).unwrap();
     assert_eq!(outcome.unwrap(), WorkerExit::Finished(Ok(())));
 }

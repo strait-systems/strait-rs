@@ -4,10 +4,12 @@
 
 Binance Spot has an [offline protocol core](../tests/fixtures/binance/spot/README.md#offline-protocol)
 and [offline benchmarks](engineering/testing.md#component-benchmarks).
-Runtime supports dedicated worker lifecycle. Session, L2 storage and USDⓈ-M
-are scaffolding. No live connector or integrated book has passed acceptance.
+Runtime supports dedicated worker lifecycle and optional Linux CPU placement.
+Session, L2 storage and USDⓈ-M are scaffolding. No live connector or
+integrated book has passed acceptance.
 
-**Next work** is CPU placement verification in [Phase 1](#phase-1--runtime).
+**Next work** is to run [placement tests](../tests/runtime.rs) on Linux and
+implement bounded reader queues in [Phase 2](#phase-2--session).
 
 ## Development principles
 
@@ -41,7 +43,7 @@ keeping sequence and recovery rules local.
 **Goal** · Run each pipeline on its own dedicated worker.
 
 - [x] Start [workers](../src/runtime/worker.rs), confirm readiness, report panic or exit and join on shutdown.
-- [ ] Verify requested [pipeline placement](architecture.md#pipeline-placement) before
+- [x] Verify requested [pipeline placement](architecture.md#pipeline-placement) before
   worker initialization and report actual CPU placement.
 - [ ] Evaluate affinity, NUMA and memory locking against measured workloads.
 

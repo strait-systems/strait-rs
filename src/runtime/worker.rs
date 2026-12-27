@@ -1,5 +1,6 @@
 //! Supervise one pipeline on a dedicated thread independently of its local FIFOs.
 
+use super::{Placement, PlacementError, affinity};
 use std::{
     io,
     sync::{
@@ -33,6 +34,7 @@ pub enum Startup {
 /// Returned by a joined worker. A panic is reported separately by thread::Result.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WorkerExit<Error> {
+    PlacementFailed(PlacementError),
     InitializationFailed(Error),
     Finished(Result<(), Error>),
 }
@@ -48,9 +50,8 @@ pub type JoinOutcome<Error> = thread::Result<WorkerExit<Error>>;
 pub struct Worker<Error> {
     stop: Arc<AtomicBool>,
     // The pipeline thread signals the supervisor once after successful initialization.
-    startup: Receiver<()>,
-    // Remember receipt so later startup_until calls only check for exit.
-    ready: bool,
+    startup: Receiver<Placement>,
+    placement: Option<Placement>,
     thread: Option<JoinHandle<WorkerExit<Error>>>,
 }
 
@@ -64,15 +65,44 @@ impl<Error: Send + 'static> Worker<Error> {
     where
         Run: FnOnce(&StopToken) -> Result<(), Error> + 'static,
     {
+        Self::spawn_with_placement(None, initialize)
+    }
+
+    /// Require a specific logical CPU within the worker's inherited Linux affinity.
+    /// Placement failure skips initialization and is reported at join.
+    pub fn spawn_on_cpu<Run>(
+        logical_cpu: usize,
+        initialize: impl FnOnce(&StopToken) -> Result<Run, Error> + Send + 'static,
+    ) -> io::Result<Self>
+    where
+        Run: FnOnce(&StopToken) -> Result<(), Error> + 'static,
+    {
+        Self::spawn_with_placement(Some(logical_cpu), initialize)
+    }
+
+    fn spawn_with_placement<Run>(
+        logical_cpu: Option<usize>,
+        initialize: impl FnOnce(&StopToken) -> Result<Run, Error> + Send + 'static,
+    ) -> io::Result<Self>
+    where
+        Run: FnOnce(&StopToken) -> Result<(), Error> + 'static,
+    {
         let stop = Arc::new(AtomicBool::new(false));
         let token = StopToken(Arc::clone(&stop));
         let (ready_signal, startup) = mpsc::sync_channel(1);
         let thread = thread::Builder::new().spawn(move || {
+            let placement = match logical_cpu {
+                None => Placement::Inherited,
+                Some(cpu) => match affinity::pin(cpu) {
+                    Ok(placement) => placement,
+                    Err(error) => return WorkerExit::PlacementFailed(error),
+                },
+            };
             let run = match initialize(&token) {
                 Ok(run) => run,
                 Err(error) => return WorkerExit::InitializationFailed(error),
             };
-            if ready_signal.send(()).is_err() || token.is_requested() {
+            if ready_signal.send(placement).is_err() || token.is_requested() {
                 return WorkerExit::Finished(Ok(()));
             }
             WorkerExit::Finished(run(&token))
@@ -80,19 +110,24 @@ impl<Error: Send + 'static> Worker<Error> {
         Ok(Self {
             stop,
             startup,
-            ready: false,
+            placement: None,
             thread: Some(thread),
         })
     }
 
+    /// Startup snapshot after receiving readiness. Later OS changes are not tracked.
+    pub fn placement(&self) -> Option<&Placement> {
+        self.placement.as_ref()
+    }
+
     /// Wait within a shared startup budget. A timeout leaves the handle intact.
     pub fn startup_until(&mut self, deadline: Instant) -> Startup {
-        if !self.ready {
+        if self.placement.is_none() {
             match self
                 .startup
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
-                Ok(()) => self.ready = true,
+                Ok(placement) => self.placement = Some(placement),
                 Err(RecvTimeoutError::Disconnected) => return Startup::Exited,
                 Err(RecvTimeoutError::Timeout) => return Startup::TimedOut,
             }

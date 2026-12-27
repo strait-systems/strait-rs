@@ -1223,6 +1223,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "futures-util",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

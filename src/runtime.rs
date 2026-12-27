@@ -6,4 +6,5 @@ mod memory;
 mod numa;
 mod worker;
 
+pub use affinity::{Placement, PlacementError};
 pub use worker::{JoinOutcome, PendingJoin, Startup, StopToken, Worker, WorkerExit};
