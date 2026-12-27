@@ -4,10 +4,10 @@
 
 Binance Spot has an [offline protocol core](../tests/fixtures/binance/spot/README.md#offline-protocol)
 and [offline benchmarks](engineering/testing.md#component-benchmarks).
-Runtime, session, L2 storage and USDⓈ-M are scaffolding. No live connector or
-integrated book has passed acceptance.
+Runtime supports dedicated worker lifecycle. Session, L2 storage and USDⓈ-M
+are scaffolding. No live connector or integrated book has passed acceptance.
 
-**Next work** is worker lifecycle support in [Phase 1](#phase-1--runtime).
+**Next work** is CPU placement verification in [Phase 1](#phase-1--runtime).
 
 ## Development principles
 
@@ -38,9 +38,9 @@ keeping sequence and recovery rules local.
 
 ## Phase 1 — Runtime
 
-**Goal** · Give session owners control over dedicated workers.
+**Goal** · Run each pipeline on its own dedicated worker.
 
-- [ ] Start workers, confirm readiness, report panic or exit and join on shutdown.
+- [x] Start [workers](../src/runtime/worker.rs), confirm readiness, report panic or exit and join on shutdown.
 - [ ] Verify requested [pipeline placement](architecture.md#pipeline-placement) before
   worker initialization and report actual CPU placement.
 - [ ] Evaluate affinity, NUMA and memory locking against measured workloads.
@@ -53,10 +53,11 @@ require evidence before adoption.
 
 **Goal** · Deliver ordered inputs with bounded memory and independent failure signals.
 
-- [ ] Give each depth reader its own [bounded FIFO](architecture.md#pipeline-placement).
+- [ ] Give each depth reader its own [bounded local FIFO](architecture.md#pipeline-placement).
   Test per-reader and aggregate item and retained-byte limits, ordered delivery
   and safe reuse across recovery and reconnect.
-- [ ] Coordinate readiness, cancellation and failure propagation across workers.
+- [ ] Coordinate pipeline readiness, cancellation and failure propagation.
+  Verify reader reconnects preserve the worker, writer and healthy peers.
 - [ ] Implement [fair scheduling](architecture.md#fair-scheduling) for 1:1 and N:1
   pipelines. Test rotation, separate receive and processing limits, idle wakeups
   and overruns with a deterministic clock.
