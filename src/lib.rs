@@ -6,4 +6,4 @@
 pub mod book;
 pub mod connector;
 pub mod market_data;
-mod runtime;
+pub mod runtime;

@@ -70,8 +70,8 @@ best prices alone cannot reconstruct a full book for replay.
 
 Most modules are placeholders. The Spot protocol core implements decoding and a pure
 sequence gate; see [its exact scope](../tests/fixtures/binance/spot/README.md#offline-protocol). The following layout describes
-the initial Binance scope. Runtime and session modules currently declare
-boundaries only. Product connectors define their own readers, writers, and
+the initial Binance scope. Runtime implements dedicated worker lifecycle. Placement and
+session coordination remain planned. Product connectors define their own readers, writers, and
 supervisors as those capabilities land.
 
 ```text
@@ -211,8 +211,8 @@ recovery coverage.
 
 The [production engineering contract](engineering/guidelines.md#single-writer-is-the-default-ownership-model)
 defines one mutation authority per instrument, including recovery, immutable consumer
-views, and gates for changing the model. A task is a logical owner; dedicated threads
-or shared mutable books are not implied.
+views and gates for changing the model. The [pipeline worker](#pipeline-placement)
+runs the writer alongside its readers. Only the writer mutates instrument state.
 
 ## Initial Implementation Contracts
 
@@ -293,8 +293,9 @@ snapshot. Callers never update individual fields of a running writer.
 
 A connection attempt owns its socket and outstanding I/O. The session owns
 delivery queues and buffers until their users release them. On a depth feed
-reconnect, retire the old inputs and join the old producers before activating
-replacements. Keep the instrument writer and its subscription handles alive.
+reconnect, retire the affected reader and its inputs. Join any separate producers
+for that generation before activating replacements. Keep the pipeline worker,
+instrument writer and subscription handles alive.
 The writer clears recovery state and rebuilds its book in a new cycle.
 
 ### Startup and Configuration
@@ -307,7 +308,8 @@ workers already started.
 
 ### Pipeline Placement
 
-Group one or more depth readers with one writer into a pipeline (1:1 or N:1).
+One Worker runs one Pipeline on a single OS thread. The session schedules
+one or more nonblocking depth readers and one writer together (1:1 or N:1).
 Each reader delivers to exactly one writer. Group subscriptions accordingly.
 The writer keeps independent state for each assigned instrument. Scale across
 cores by placing independent pipelines on separate workers.
@@ -320,9 +322,9 @@ The writer decodes into reusable local storage and applies each accepted live
 update through publication before switching sources. FIFO order is per reader.
 Assign one active depth source per instrument and reject retired generations.
 
-In the co-located layout one OS thread polls nonblocking readers and services
-their local FIFOs using [fair scheduling](#fair-scheduling). Snapshot I/O and
-waits for admission or retries stay off this thread.
+Give each reader a bounded local FIFO. Use [fair scheduling](#fair-scheduling)
+for both socket polling and draining the FIFOs. Snapshot I/O, admission waits,
+retry delays and independent supervision stay off the pipeline thread.
 
 Configure optional CPU affinity per pipeline. Apply it to the worker before
 initializing local buffers and verify the requested logical CPU. Report actual
@@ -331,10 +333,9 @@ unpinned and pinned runs under the [engineering contract](engineering/guidelines
 Measure receipt-to-publication tails, queue age per source, CPU headroom and
 control delays during bursts and recovery before adopting a placement policy.
 
-The pipeline owner retains the shared worker handle until join. A connection
-supervisor retires only its reader on reconnect. Loss of the worker makes all
-of its instruments unusable. Independent supervision must detect a stalled or
-exited worker even when its event loop cannot report progress.
+Loss of the worker makes every instrument in its pipeline unusable.
+Independent supervision must detect a stalled or exited worker even when
+its event loop cannot report progress.
 
 ### Fair Scheduling
 
@@ -366,10 +367,10 @@ and verify [fairness under load](engineering/testing.md#pipeline-fairness).
 
 ### Worker Lifecycle
 
-Reader and writer roles may run as tasks or on dedicated workers. The runtime
-provides thread startup and join operations. The supervisor retains handles
-for the workers it starts until they join. The following steps cover full
-session startup and shutdown. A reconnect replaces only the affected producers.
+The pipeline owner retains the [Worker](../src/runtime/worker.rs) or its
+pending join until cleanup completes.
+A stop request applies to the entire pipeline. Reader reconnects follow
+[resource ownership](#resource-ownership-and-lifetimes) within the running worker.
 
 1. **Start.** Create bounded endpoints and a failure path independent of the
    data queue. Wait for required worker initialization under a startup deadline
@@ -385,6 +386,18 @@ session startup and shutdown. A reconnect replaces only the affected producers.
    timeout, report failure, retain ownership of outstanding handles, and block
    replacement until cleanup completes. Dropping an owner or requesting
    cancellation alone does not establish that a worker has exited.
+
+Initialize and run pipeline state on the same thread. Check the stop flag
+between bounded phases and before parking. A stop request wakes a parked
+thread. Other waits require their own cancellation or deadline.
+
+Request stop for all affected pipelines before waiting. Each `shutdown()`
+starts a temporary helper to join one worker through thread-local destruction.
+The helper exits after reporting the result. Both channels hold one item.
+Bound retained errors and concurrent joins at the supervisor. Keep workers
+awaiting capacity and use a shared monotonic deadline. If helper startup or
+handoff fails, retain the returned worker for bounded retry. After a timeout,
+keep the returned `PendingJoin` and wait again without starting another helper.
 
 Apply the [shutdown contract](engineering/security.md#supervision-cancellation-and-recovery)
 to every worker started, including when a later worker fails to start.
