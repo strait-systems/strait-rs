@@ -70,8 +70,8 @@ best prices alone cannot reconstruct a full book for replay.
 
 Most modules are placeholders. The Spot protocol core implements decoding and a pure
 sequence gate; see [its exact scope](../tests/fixtures/binance/spot/README.md#offline-protocol). The following layout describes
-the initial Binance scope. Runtime implements dedicated worker lifecycle. Placement and
-session coordination remain planned. Product connectors define their own readers, writers, and
+the initial Binance scope. Runtime implements dedicated worker lifecycle and optional
+Linux CPU placement verification. Session coordination remains planned. Product connectors define their own readers, writers, and
 supervisors as those capabilities land.
 
 ```text
@@ -326,10 +326,20 @@ Give each reader a bounded local FIFO. Use [fair scheduling](#fair-scheduling)
 for both socket polling and draining the FIFOs. Snapshot I/O, admission waits,
 retry delays and independent supervision stay off the pipeline thread.
 
-Configure optional CPU affinity per pipeline. Apply it to the worker before
-initializing local buffers and verify the requested logical CPU. Report actual
-placement and SMT sharing. A required placement failure fails startup. Compare
-unpinned and pinned runs under the [engineering contract](engineering/guidelines.md).
+`Worker::spawn` inherits OS scheduling. For placement experiments,
+`Worker::spawn_on_cpu` requires a Linux logical CPU in the worker's inherited
+mask. Before initializing local buffers, the worker sets affinity and verifies
+both the singleton mask and current CPU. Unsupported platforms, masks larger
+than the fixed libc CPU set, and failed checks skip initialization. Join the
+worker to collect `WorkerExit::PlacementFailed`.
+
+After readiness, `Worker::placement` reports the startup snapshot. A pinned
+worker includes the logical CPU and, when available, the Linux SMT sibling
+list (up to 4 KiB from sysfs). Compare lists across pipelines to identify
+shared cores. Missing topology leaves sharing unknown. No per-update checks
+track later OS changes or competing workloads.
+
+Compare unpinned and pinned runs under the [engineering contract](engineering/guidelines.md).
 Measure receipt-to-publication tails, queue age per source, CPU headroom and
 control delays during bursts and recovery before adopting a placement policy.
 
