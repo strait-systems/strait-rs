@@ -22,6 +22,26 @@ pub enum SetupError {
     Allocation,
 }
 
+/// A supervisor generation paired with a nonempty share of the depth budget.
+#[derive(Debug, Clone, Copy)]
+pub struct ReaderConfig {
+    generation: u64,
+    limits: Limits,
+}
+
+impl ReaderConfig {
+    pub fn new(generation: u64, limits: Limits) -> Result<Self, SetupError> {
+        if limits.items == 0 || limits.retained_bytes == 0 {
+            return Err(SetupError::Empty);
+        }
+        Ok(Self { generation, limits })
+    }
+
+    pub(super) fn limits(self) -> Limits {
+        self.limits
+    }
+}
+
 /// Stable reader slot and supervisor-assigned connection generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Source {
@@ -99,9 +119,12 @@ pub struct ReaderQueue {
 impl ReaderQueue {
     /// Reserve one reader's slots using its assigned source and limits.
     pub fn new(source: Source, limits: Limits) -> Result<Self, SetupError> {
-        if limits.items == 0 || limits.retained_bytes == 0 {
-            return Err(SetupError::Empty);
-        }
+        Self::reserve(source.reader, ReaderConfig::new(source.generation, limits)?)
+    }
+
+    pub(super) fn reserve(reader: usize, config: ReaderConfig) -> Result<Self, SetupError> {
+        let ReaderConfig { generation, limits } = config;
+        let source = Source { reader, generation };
         let mut pending = VecDeque::new();
         pending
             .try_reserve_exact(limits.items)
