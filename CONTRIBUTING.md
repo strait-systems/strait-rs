@@ -33,7 +33,7 @@ own review scope.
 | `herry/architecture` | `docs(architecture): define reader and writer ownership` |
 | `herry/runtime-core` | `feat(runtime): start and join dedicated worker threads` |
 | `herry/runtime-affinity` | `feat(runtime): verify CPU placement before worker startup` |
-| `herry/session-execution` | `feat(session): poll bounded input queues on the writer thread` |
+| `herry/pipeline-execution` | `feat(pipeline): poll bounded input queues on the writer thread` |
 
 Local fixes can go directly to the affected feature. Keep independent CI,
 formatting, dependency and cleanup work separate.

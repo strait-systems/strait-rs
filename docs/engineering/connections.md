@@ -22,7 +22,7 @@ retry, then obtains admission before starting the attempt. A shared budget can
 delay or deny that attempt even when local backoff has expired.
 
 Each connection serializes outbound subscriptions, heartbeats and close messages.
-Readers deliver ordered inputs. Session control propagates failure and cancellation
+Readers deliver ordered inputs. Pipeline control propagates failure and cancellation
 independently of the data queue. Only the instrument writer advances the sync
 cycle and mutates the book. Reject late reads, acknowledgements, snapshots and
 timers using the applicable connection generation and instrument cycle.
