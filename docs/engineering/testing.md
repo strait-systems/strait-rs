@@ -355,3 +355,60 @@ and a 4-second sample.
 cargo bench --locked --bench spot_sbe --bench book_actions -- --sample-size 30 --warm-up-time 1 --measurement-time 2 --noplot
 cargo bench --locked --bench book_actions -- --profile-time 5
 ```
+
+### Local depth FIFO
+
+Run [pipeline_fifo](../../benches/pipeline_fifo.rs) four times for the initial
+component baseline. One iteration enqueues and drains one full queue and
+returns the owned buffers for reuse. The probe separates setup and reconnect.
+
+```sh
+cargo bench --locked --bench pipeline_fifo -- --warm-up-time 1 --measurement-time 2 --sample-size 30 --noplot
+cargo build --locked --release --example spot_profile
+/usr/bin/time -l target/release/examples/spot_profile 2 fifo
+target/release/examples/spot_profile 4 fifo &
+sample "$!" 2 1 -file /private/tmp/strait-fifo-sample.txt
+```
+
+First implementation on dev base `254758e`, macOS 15.7.7, i5-8257U x86_64,
+8 GiB, rustc 1.97.1, default optimized profiles, one unpinned thread.
+Criterion estimates in ns per iteration, with uncontrolled background load
+and concurrent development checks during early runs.
+
+| Spot fixture and reserved capacity | Run 1 | Run 2 | Run 3 | Run 4 |
+| --- | ---: | ---: | ---: | ---: |
+| depth.bin, 1 × 98 B | 25.89 | 31.19 | 26.67 | 27.93 |
+| depth-128.bin, 32 × 2,098 B | 1041.10 | 910.79 | 692.26 | 723.78 |
+
+The original burst probe allocated 70,040 B in 35 setup calls including buffers.
+With direct single-queue construction on base `f9586fb`, the same probe used
+69,952 B in 34 calls, omitting the one-element queue vector. Both versions
+counted zero allocations during transfer. These counts exclude pipeline setup.
+The original 56,476,960 transfers completed with zero counted allocations, reallocations
+or frees. Reconnect freed 32 payloads (67,136 B). Process CPU was 1.81 s user
+and 0.02 s kernel. Separate 1 ms sampling found 683 top frames in the transfer
+loop, 402 in enqueue and 370 in dequeue. Same-code variation precludes a
+regression conclusion. No earlier FIFO exists for comparison. Transport,
+USDⓈ-M, independent arrivals, residence tails, idle headroom, syscall breakdown
+and integrated acceptance remain open.
+
+### WebSocket neighbor interference
+
+[pipeline_neighbors](../../tests/pipeline_neighbors.rs) checks per-stream order
+and counts on loopback. Run the longer experiment separately and repeat on
+an idle machine. The normal test has no latency threshold.
+
+```sh
+cargo test --locked --release --test pipeline_neighbors neighbor_latency -- --ignored --nocapture
+```
+
+Every 200 µs one sender schedules 0, 8 or 32 synthetic BTC frames (2,098 B)
+followed by one ETH frame (98 B). Shared uses one socket and FIFO, Split uses
+two on one thread, Workers uses two unpinned receiver threads. Each reader
+polls up to 32 frames before round-robin draining. After 1,000 warmup ticks,
+report nearest-rank ETH percentiles and max over 10,000 ticks. Both clocks
+end at dequeue. Scheduled starts at the planned tick, including sender work,
+blocking and missed deadlines. FIFO starts when the complete frame is read.
+Separate sockets flush BTC before ETH, while shared writes may coalesce.
+These results include busy polling and OS scheduling. They exclude TLS,
+exchange traffic, induced packet loss, decoding, book updates and publication.

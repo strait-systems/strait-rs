@@ -12,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-/// Stop the full pipeline. Reader reconnects stay local to the session.
+/// Stop the full pipeline. Reconnecting a reader keeps the worker alive.
 /// Check between bounded scheduling phases and before idle waits.
 pub struct StopToken(Arc<AtomicBool>);
 

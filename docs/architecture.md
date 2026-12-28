@@ -71,7 +71,8 @@ best prices alone cannot reconstruct a full book for replay.
 Most modules are placeholders. The Spot protocol core implements decoding and a pure
 sequence gate; see [its exact scope](../tests/fixtures/binance/spot/README.md#offline-protocol). The following layout describes
 the initial Binance scope. Runtime implements dedicated worker lifecycle and optional
-Linux CPU placement verification. Session coordination remains planned. Product connectors define their own readers, writers, and
+Linux CPU placement verification. The pipeline module provides local depth FIFOs. Pipeline
+scheduling remains planned. Product connectors define their own readers, writers, and
 supervisors as those capabilities land.
 
 ```text
@@ -93,8 +94,8 @@ src/
 │   └── memory.rs
 ├── connector.rs
 ├── connector/
-│   ├── session.rs              # Bounded delivery and worker coordination
-│   ├── session/
+│   ├── pipeline.rs             # Bounded delivery and worker coordination
+│   ├── pipeline/
 │   │   ├── queue.rs
 │   │   ├── control.rs
 │   │   ├── buffer.rs
@@ -133,7 +134,7 @@ worker with other roles.
 | Component | Owns | Boundary |
 | --- | --- | --- |
 | `runtime` | Worker startup, placement verification, exit reporting and join | The caller assigns roles. NUMA and memory policies are optional. |
-| `connector::session` | Bounded delivery, buffer handoff, readiness, cancellation and failure signals | Reports overflow independently of the queue. Product code decides recovery. |
+| `connector::pipeline` | Bounded delivery, buffer handoff, readiness, cancellation and failure signals | Reports overflow independently of the queue. Product code decides recovery. |
 | Connection manager | Connection registry, shared admission, rate limits and retry budgets | Grants capacity across connections. |
 | Connection supervisor | One connection's generation, deadlines, retry decisions and backoff | Each attempt needs admission. The supervisor never mutates books. |
 | Reader | Receipt timestamps and ordered delivery of complete inputs | Hands inputs to the writer without advancing sequence state. |
@@ -145,10 +146,10 @@ worker with other roles.
 The Spot and USDⓈ-M connectors each define their own decoding, synchronization
 and recovery rules.
 
-Product connectors compose session endpoints. The product assigns depth readers
+Product connectors assign depth readers
 to a writer using the [pipeline placement](#pipeline-placement) model.
 The runtime has no dependency on connectors. For example, the queue detects
-overflow, session control reports it, and the product decides how to recover.
+overflow, pipeline control reports it, and the product decides how to recover.
 
 Raw payload formats, endpoints, subscriptions, sequence identifiers, synchronization
 state, and recovery cycle identifiers stay inside each product connector.
@@ -291,7 +292,7 @@ snapshot. Callers never update individual fields of a running writer.
 
 ### Resource Ownership and Lifetimes
 
-A connection attempt owns its socket and outstanding I/O. The session owns
+A connection attempt owns its socket and outstanding I/O. The pipeline owns
 delivery queues and buffers until their users release them. On a depth feed
 reconnect, retire the affected reader and its inputs. Join any separate producers
 for that generation before activating replacements. Keep the pipeline worker,
@@ -308,7 +309,7 @@ workers already started.
 
 ### Pipeline Placement
 
-One Worker runs one Pipeline on a single OS thread. The session schedules
+One Worker runs one Pipeline on a single OS thread. The pipeline schedules
 one or more nonblocking depth readers and one writer together (1:1 or N:1).
 Each reader delivers to exactly one writer. Group subscriptions accordingly.
 The writer keeps independent state for each assigned instrument. Scale across
@@ -391,7 +392,7 @@ A stop request applies to the entire pipeline. Reader reconnects follow
 3. **Stop.** Retire affected inputs and have the writer publish `Invalid`.
    If the writer has exited, consumers must treat loss of the publisher as
    unusable immediately, even if the cached view still says `Live`. Stop
-   producers and cancel remaining session work, including pending requests.
+   producers and cancel remaining pipeline work, including pending requests.
 4. **Join.** Collect worker outcomes and release resources. On a shutdown
    timeout, report failure, retain ownership of outstanding handles, and block
    replacement until cleanup completes. Dropping an owner or requesting
@@ -423,6 +424,15 @@ Configure limits on message and snapshot sizes, level counts, book storage
 and concurrent recovery work as described in
 [memory and input limits](engineering/latency.md#memory-and-input-limits).
 Incremental updates must never be silently dropped.
+
+Pipeline setup must validate the aggregate budget and assign disjoint shares before
+creating each [ReaderQueue](../src/connector/pipeline/queue.rs). Each queue
+reserves its own slots and charges queued vectors by capacity. Dequeue transfers storage
+to the writer, which must budget any retained recovery inputs separately. A failed
+delivery blocks draining until reconnect. The writer captures a cutoff at each
+rebuild and checks it after routing. Reader slots are pipeline-local and connection
+generations must increase on replacement.
+
 A sequence gap or overflow invalidates every book whose continuity is uncertain.
 When the feed permits isolated recovery, the affected writer publishes `Invalid`,
 starts a new cycle on the same connection, and resynchronizes while unaffected

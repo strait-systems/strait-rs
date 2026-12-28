@@ -84,6 +84,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "2".to_owned())
         .parse()?;
     let duration = Duration::from_secs(seconds);
+    if std::env::args().nth(2).as_deref() == Some("fifo") {
+        return profile_fifo(duration);
+    }
     if std::env::args().nth(2).as_deref() == Some("views") {
         return profile_views(duration);
     }
@@ -227,5 +230,57 @@ fn profile_views(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
         count += 1000;
     }
     report("view_issue_copy_and_check", count, start.elapsed());
+    Ok(())
+}
+
+fn profile_fifo(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
+    use strait::connector::pipeline::queue::{Limits, ReaderQueue, Source};
+
+    let fixture = include_bytes!("../tests/fixtures/binance/spot/depth-128.bin");
+    let limits = Limits {
+        items: 32,
+        retained_bytes: 32 * fixture.len(),
+    };
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let setup = Instant::now();
+    let mut queue = ReaderQueue::new(
+        Source {
+            reader: 0,
+            generation: 1,
+        },
+        limits,
+    )?;
+    let mut buffers = vec![fixture.to_vec(); limits.items];
+    report("fifo_and_buffers", 1, setup.elapsed());
+    let source = queue.source();
+    let received_at = Instant::now();
+    let mut transfer = || -> Result<(), Box<dyn std::error::Error>> {
+        for payload in buffers.drain(..) {
+            queue.enqueue(black_box(source), received_at, payload)?;
+        }
+        for _ in 0..limits.items {
+            buffers.push(black_box(queue.dequeue()?.ok_or("missing input")?).into_payload());
+        }
+        Ok(())
+    };
+    transfer()?;
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let start = Instant::now();
+    let mut messages = 0;
+    while start.elapsed() < duration {
+        transfer()?;
+        messages += 32;
+    }
+    report("fifo_transfer", messages, start.elapsed());
+    for payload in buffers.drain(..) {
+        queue.enqueue(source, received_at, payload)?;
+    }
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let cleanup = Instant::now();
+    queue.reconnect(2)?;
+    report("fifo_reconnect", 1, cleanup.elapsed());
     Ok(())
 }

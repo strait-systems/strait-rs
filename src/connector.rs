@@ -4,4 +4,4 @@
 //! Additional exchanges are introduced after the Binance pipeline is proven.
 
 pub mod binance;
-mod session;
+pub mod pipeline;

@@ -48,3 +48,7 @@ harness = false
 [[bench]]
 name = "book_actions"
 harness = false
+
+[[bench]]
+name = "pipeline_fifo"
+harness = false

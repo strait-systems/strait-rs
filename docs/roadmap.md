@@ -5,11 +5,11 @@
 Binance Spot has an [offline protocol core](../tests/fixtures/binance/spot/README.md#offline-protocol)
 and [offline benchmarks](engineering/testing.md#component-benchmarks).
 Runtime supports dedicated worker lifecycle and optional Linux CPU placement.
-Session, L2 storage and USDⓈ-M are scaffolding. No live connector or
-integrated book has passed acceptance.
+The pipeline module provides local depth FIFOs. L2 storage and USDⓈ-M are scaffolding.
+No live connector or integrated book has passed acceptance.
 
 **Next work** is to run [placement tests](../tests/runtime.rs) on Linux and
-implement bounded reader queues in [Phase 2](#phase-2--session).
+coordinate pipeline lifecycle in [Phase 2](#phase-2--pipeline).
 
 ## Development principles
 
@@ -51,13 +51,18 @@ keeping sequence and recovery rules local.
 timeout. Owners retain outstanding handles until join. Optional platform policies
 require evidence before adoption.
 
-## Phase 2 — Session
+## Phase 2 — Pipeline
 
 **Goal** · Deliver ordered inputs with bounded memory and independent failure signals.
 
-- [ ] Give each depth reader its own [bounded local FIFO](architecture.md#pipeline-placement).
-  Test per-reader and aggregate item and retained-byte limits, ordered delivery
-  and safe reuse across recovery and reconnect.
+- [x] Give each depth reader its own [bounded local FIFO](../src/connector/pipeline/queue.rs).
+  Test item and retained-byte limits, ordered delivery and safe reuse across reconnects.
+- [ ] Have Pipeline validate all reader shares against its depth budget before
+  allocating FIFOs. Assign stable reader slots, pair them with supervisor-provided
+  generations and create one `ReaderQueue` per reader before starting reception.
+  Reject empty reader sets. Test exact fits, separate item and byte overruns,
+  and totals exceeding `usize::MAX`. Report excess as a Pipeline setup error
+  and verify that failed setup leaves no readers running.
 - [ ] Coordinate pipeline readiness, cancellation and failure propagation.
   Verify reader reconnects preserve the worker, writer and healthy peers.
 - [ ] Implement [fair scheduling](architecture.md#fair-scheduling) for 1:1 and N:1
