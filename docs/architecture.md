@@ -425,8 +425,10 @@ and concurrent recovery work as described in
 [memory and input limits](engineering/latency.md#memory-and-input-limits).
 Incremental updates must never be silently dropped.
 
-Pipeline setup must validate the aggregate budget and assign disjoint shares before
-creating each [ReaderQueue](../src/connector/pipeline/queue.rs). Each queue
+[Pipeline setup](../src/connector/pipeline.rs) checks all nonempty reader shares
+against the aggregate item and byte budgets before reserving any slots.
+Configuration order assigns stable reader slots. Each slot pairs its supervisor's
+generation with one [ReaderQueue](../src/connector/pipeline/queue.rs). Each queue
 reserves its own slots and charges queued vectors by capacity. Dequeue transfers storage
 to the writer, which must budget any retained recovery inputs separately. A failed
 delivery blocks draining until reconnect. The writer captures a cutoff at each

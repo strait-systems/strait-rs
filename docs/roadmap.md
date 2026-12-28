@@ -57,12 +57,9 @@ require evidence before adoption.
 
 - [x] Give each depth reader its own [bounded local FIFO](../src/connector/pipeline/queue.rs).
   Test item and retained-byte limits, ordered delivery and safe reuse across reconnects.
-- [ ] Have Pipeline validate all reader shares against its depth budget before
-  allocating FIFOs. Assign stable reader slots, pair them with supervisor-provided
-  generations and create one `ReaderQueue` per reader before starting reception.
-  Reject empty reader sets. Test exact fits, separate item and byte overruns,
-  and totals exceeding `usize::MAX`. Report excess as a Pipeline setup error
-  and verify that failed setup leaves no readers running.
+- [x] Validate aggregate item and retained-byte limits in [Pipeline setup](../src/connector/pipeline.rs)
+  before allocating FIFOs. Assign stable reader slots with supervisor generations.
+  [Failed setup](../tests/pipeline_setup.rs) prevents reception.
 - [ ] Coordinate pipeline readiness, cancellation and failure propagation.
   Verify reader reconnects preserve the worker, writer and healthy peers.
 - [ ] Implement [fair scheduling](architecture.md#fair-scheduling) for 1:1 and N:1
