@@ -391,3 +391,24 @@ loop, 402 in enqueue and 370 in dequeue. Same-code variation precludes a
 regression conclusion. No earlier FIFO exists for comparison. Transport,
 USDⓈ-M, independent arrivals, residence tails, idle headroom, syscall breakdown
 and integrated acceptance remain open.
+
+### WebSocket neighbor interference
+
+[pipeline_neighbors](../../tests/pipeline_neighbors.rs) checks per-stream order
+and counts on loopback. Run the longer experiment separately and repeat on
+an idle machine. The normal test has no latency threshold.
+
+```sh
+cargo test --locked --release --test pipeline_neighbors neighbor_latency -- --ignored --nocapture
+```
+
+Every 200 µs one sender schedules 0, 8 or 32 synthetic BTC frames (2,098 B)
+followed by one ETH frame (98 B). Shared uses one socket and FIFO, Split uses
+two on one thread, Workers uses two unpinned receiver threads. Each reader
+polls up to 32 frames before round-robin draining. After 1,000 warmup ticks,
+report nearest-rank ETH percentiles and max over 10,000 ticks. Both clocks
+end at dequeue. Scheduled starts at the planned tick, including sender work,
+blocking and missed deadlines. FIFO starts when the complete frame is read.
+Separate sockets flush BTC before ETH, while shared writes may coalesce.
+These results include busy polling and OS scheduling. They exclude TLS,
+exchange traffic, induced packet loss, decoding, book updates and publication.
