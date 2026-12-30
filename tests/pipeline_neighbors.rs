@@ -69,10 +69,10 @@ fn receive(
         retained_bytes: BATCH * 4096,
     };
     let mut queues: Vec<_> = (0..sockets.len())
-        .map(|reader| {
+        .map(|slot_index| {
             ReaderQueue::new(
                 Source {
-                    reader,
+                    slot_index,
                     generation: 1,
                 },
                 limits,

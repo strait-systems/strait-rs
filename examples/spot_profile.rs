@@ -84,6 +84,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "2".to_owned())
         .parse()?;
     let duration = Duration::from_secs(seconds);
+    if std::env::args().nth(2).as_deref() == Some("lifecycle") {
+        return profile_lifecycle(duration);
+    }
     if std::env::args().nth(2).as_deref() == Some("fifo") {
         return profile_fifo(duration);
     }
@@ -246,7 +249,7 @@ fn profile_fifo(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
     let setup = Instant::now();
     let mut queue = ReaderQueue::new(
         Source {
-            reader: 0,
+            slot_index: 0,
             generation: 1,
         },
         limits,
@@ -283,4 +286,151 @@ fn profile_fifo(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
     queue.reconnect(2)?;
     report("fifo_reconnect", 1, cleanup.elapsed());
     Ok(())
+}
+
+/// Measure transfers through the worker loop with recycled buffers and no socket I/O.
+fn profile_lifecycle(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
+    use strait::{
+        connector::pipeline::{
+            DepthMessage, PhaseBudget, Pipeline, Reader, TurnBudget, Writer,
+            queue::{DepthInput, Limits, Loss, ReaderConfig, ReaderQueue, Source},
+        },
+        runtime::{PendingJoin, Startup, Worker, WorkerExit},
+    };
+
+    // Keep outstanding handles in the fatal CLI error through process teardown.
+    #[derive(Debug, thiserror::Error)]
+    enum JoinFailure {
+        #[error("could not start join: {0}")]
+        Start(std::io::Error, Worker<&'static str>),
+        #[error("join unconfirmed: {0}")]
+        Pending(std::sync::mpsc::RecvTimeoutError, PendingJoin<&'static str>),
+    }
+
+    const BURST: usize = 32;
+    use std::{cell::RefCell, rc::Rc};
+
+    // Only the probe shares its preallocated buffers between the local endpoints.
+    type Buffers = Rc<RefCell<Vec<Vec<u8>>>>;
+    /// Feeds the pipeline from a fixed buffer pool and pauses after exhausting it.
+    struct BurstReader {
+        buffers: Buffers,
+        /// Wait for the writer to return the entire pool before resuming reception.
+        draining: bool,
+        received_at: Instant,
+    }
+
+    impl Reader for BurstReader {
+        type Error = &'static str;
+
+        fn poll_depth(&mut self, source: Source) -> Result<Option<DepthMessage>, Self::Error> {
+            let mut buffers = self.buffers.borrow_mut();
+            if self.draining && buffers.len() < BURST {
+                return Ok(None);
+            }
+            let payload = buffers.pop().ok_or("missing buffer")?;
+            self.draining = buffers.is_empty();
+            Ok(Some(DepthMessage {
+                source: black_box(source),
+                received_at: self.received_at,
+                payload,
+            }))
+        }
+
+        fn stop_generation(&mut self, _: Source) {}
+    }
+
+    /// Counts completed deliveries and returns each payload to the local reader pool.
+    struct Transfers {
+        buffers: Buffers,
+        processed: u64,
+        start: Option<Instant>,
+    }
+
+    impl Writer for Transfers {
+        type Error = &'static str;
+
+        /// Recycle each payload and start measurement only after the first burst has drained.
+        fn process_depth(
+            &mut self,
+            input: DepthInput,
+            _queue: &ReaderQueue,
+        ) -> Result<(), Self::Error> {
+            self.buffers
+                .borrow_mut()
+                .push(black_box(input).into_payload());
+            self.processed += 1;
+            if self.start.is_none() && self.processed == BURST as u64 {
+                reset();
+                ENABLED.store(true, Ordering::Relaxed);
+                self.start = Some(Instant::now());
+                self.processed = 0;
+            }
+            Ok(())
+        }
+
+        fn invalidate_source(&mut self, _: Source, _: Loss) -> Result<(), Self::Error> {
+            Err("unexpected loss")
+        }
+
+        fn shutdown(&mut self) {
+            if let Some(start) = self.start {
+                report("lifecycle", self.processed, start.elapsed());
+            }
+        }
+    }
+
+    let mut worker = Worker::spawn(|_| {
+        let fixture = include_bytes!("../tests/fixtures/binance/spot/depth-128.bin");
+        let limits = Limits {
+            items: BURST,
+            retained_bytes: BURST * fixture.len(),
+        };
+        let config = ReaderConfig::new(1, limits).map_err(|_| "invalid share")?;
+        let buffers = Rc::new(RefCell::new(vec![fixture.to_vec(); BURST]));
+        let reader = BurstReader {
+            buffers: Rc::clone(&buffers),
+            draining: false,
+            received_at: Instant::now(),
+        };
+        let writer = Transfers {
+            buffers,
+            processed: 0,
+            start: None,
+        };
+        let pipeline =
+            Pipeline::new(limits, vec![(config, reader)], writer).map_err(|_| "setup failed")?;
+        let mut budget = TurnBudget::default();
+        if let Ok(value) = std::env::var("STRAIT_TEST_BATCH") {
+            let messages = value.parse().map_err(|_| "invalid batch size")?;
+            let phase =
+                PhaseBudget::new(messages, Duration::from_micros(50)).ok_or("empty phase")?;
+            budget = TurnBudget {
+                receive: phase,
+                process: phase,
+            };
+        }
+        Ok(pipeline.into_run_with_budget(budget))
+    })?;
+    let timeout = Duration::from_secs(5);
+    let startup = worker.startup_until(Instant::now() + timeout);
+    if startup == Startup::Ready {
+        std::thread::sleep(duration);
+    }
+    worker.request_stop();
+    // Keep join-helper allocation outside the process-wide transfer counters.
+    let deadline = Instant::now() + timeout;
+    while !worker.has_exited() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let outcome = worker
+        .shutdown()
+        .map_err(|(error, worker)| Box::new(JoinFailure::Start(error, worker)))?
+        .wait_until(deadline)
+        .map_err(|(error, pending)| Box::new(JoinFailure::Pending(error, pending)))?
+        .map_err(|_| "worker panicked")?;
+    match outcome {
+        WorkerExit::Finished(Ok(())) if startup == Startup::Ready => Ok(()),
+        _ => Err(format!("lifecycle probe failed: {startup:?}, {outcome:?}").into()),
+    }
 }
