@@ -22,7 +22,7 @@ fn delivery(criterion: &mut Criterion) {
         };
         let mut queue = ReaderQueue::new(
             Source {
-                reader: 0,
+                slot_index: 0,
                 generation: 1,
             },
             limits,

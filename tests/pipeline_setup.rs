@@ -24,7 +24,7 @@ fn second_fifo_reservation_failure_prevents_reception() {
             )
             .unwrap()
         });
-        let pipeline = Pipeline::new(budget, &readers)?;
+        let pipeline = Pipeline::new(budget, readers.map(|config| (config, ())).into(), ())?;
         Ok(move |_: &StopToken| {
             panic!("started reception with {} readers", pipeline.queues().len())
         })
@@ -41,7 +41,7 @@ fn second_fifo_reservation_failure_prevents_reception() {
     assert_eq!(
         outcome,
         WorkerExit::InitializationFailed(SetupError::Queue {
-            reader: 1,
+            slot_index: 1,
             source: queue::SetupError::Allocation,
         })
     );

@@ -284,7 +284,7 @@ Repeat integrated cases with arrivals independent of completion and report the
 | --- | --- |
 | One flooded reader, one light and one idle | The light reader progresses, the idle reader never blocks, and queued work drains after its socket goes idle. |
 | All readers flooded | Starting priority rotates, each ready source receives a turn and due control work runs. |
-| One oversized turn from a valid large update | The writer commits the complete update in order, records the time overrun and yields. |
+| One oversized turn from a valid large update | The writer commits the complete update in order. The scheduler reports the overrun and yields. |
 | One full FIFO | Drain without spinning. Confirm peer progress and cancellation. Inject an undeliverable update and verify independent failure delivery and invalidation. |
 | Same-connection rebuild with interleaved inputs | Reject retired inputs for the rebuilding instrument and preserve ordered updates for its peers. |
 | All readers idle | Heartbeat and freshness deadlines fire without another depth message. |
@@ -391,6 +391,221 @@ loop, 402 in enqueue and 370 in dequeue. Same-code variation precludes a
 regression conclusion. No earlier FIFO exists for comparison. Transport,
 USDⓈ-M, independent arrivals, residence tails, idle headroom, syscall breakdown
 and integrated acceptance remain open.
+
+### Pipeline lifecycle
+
+On the same Mac and toolchain as the FIFO baseline, compare dev `33f778c`
+with the lifecycle change using the FIFO command above. Point estimates in
+ns per iteration were 25.77 / 24.57 before and 24.26 / 24.04 / 21.93 after
+for one message, 845.63 / 772.54 before and 690.41 / 692.40 / 905.09 after
+for a burst. Background load was uncontrolled. The results do not establish
+a speedup or regression.
+
+Run the [lifecycle probe](../../examples/spot_profile.rs) with one unpinned
+worker and the same 32 × 2,098 B fixture. It recycles a pool of 32 buffers in bounded turns
+with a fixed receipt timestamp. Counting starts after
+one warmup burst and stops before join-helper startup.
+
+```sh
+cargo build --locked --release --example spot_profile
+/usr/bin/time -l target/release/examples/spot_profile 2 lifecycle
+target/release/examples/spot_profile 4 lifecycle &
+sample "$!" 2 1 -file /private/tmp/strait-lifecycle-isolated-sample.txt
+```
+
+Before splitting the reader and writer, two runs processed 58,867,137 and 59,175,520 messages in 2.001 and 2.002 s
+with zero counted allocations, reallocations or frees during transfer.
+Each process used 1.98 s user CPU and 0.00 s system CPU at reported precision.
+Separate sampling found 547 top frames in drive, 358 in poll and 312 each
+in receive and dequeue. This first closed-loop baseline excludes real I/O,
+decoding, publication and recovery. Control delay, syscall breakdown, idle
+headroom and independent-arrival tails remain open.
+
+On the same host and toolchain, compare the uncommitted lifecycle loop on
+`33f778c` with the split reader and writer. Save each release binary separately
+and run `/usr/bin/time -p <binary> 2 lifecycle` in A/B, B/A, A/B order.
+The probe alone shares its fixed buffers via worker-local `Rc<RefCell<_>>`.
+
+| Two-second run | Original messages | Split messages |
+| --- | ---: | ---: |
+| 1 | 58,408,193 | 50,150,848 |
+| 2 | 55,636,384 | 56,613,974 |
+| 3 | 56,669,120 | 57,684,046 |
+
+All six transfer windows counted zero allocations, reallocations and frees.
+Process CPU was 1.91–1.98 s user and 0.00–0.01 s system. A separate sample
+of the split loop found 445 top frames in drive, 346 in process_depth, 336
+in receive, 235 in is_requested and 224 in dequeue. Background variation
+and the changed probe leave the throughput comparison inconclusive.
+
+Repeating the same protocol for the control refactor, the first build handled
+48.0–48.4 million messages per run versus 52.5–54.0 million before. With
+`#[inline]` on `Pass::observe`, `objdump -d` showed no remaining direct calls
+to that method in the probe. The repeat handled 52.1 / 51.8 / 51.7 million
+versus 53.9 / 52.8 / 51.0 million before, with zero counted transfer allocations,
+reallocations or frees. The ranges overlap. This does not establish tail latency.
+
+### Pipeline scheduling probe
+
+The [scheduled burst experiment](../../tests/pipeline_scheduling.rs) runs the
+worker loop with one hot and one light synthetic source. Every 100 µs it
+offers 32 × 2,098 B and 1 × 98 B, independent of completion. Sequence tags
+check order and counts. Each source has 32 slots. Discard 1,000 ticks, then
+measure 320,000 hot and 10,000 light inputs per run. The two clocks start at
+planned arrival and reader polling for the ready input. Both stop at writer
+entry. Subtract the paired durations before sorting to isolate the wait
+before receipt. The writer samples FIFO depth after dequeue to count deliveries
+that leave another input queued. The probe excludes socket I/O, decoding,
+publication and recovery.
+
+```sh
+cargo test --locked --release --test pipeline_scheduling -- --ignored --nocapture
+STRAIT_TEST_BATCH=4 cargo test --locked --release --test pipeline_scheduling -- --ignored --nocapture
+```
+
+The default turn allows two messages and 50 µs independently per phase.
+Set `STRAIT_TEST_BATCH` for both counts and `STRAIT_TEST_PROCESS` to override
+the processing count alone. Neither disables timing in the repository build.
+Repeat each comparison on an idle reference runner before tuning.
+
+Compared the uncommitted lifecycle loop on `33f778c` with the default
+scheduler on the same unpinned i5-8257U, macOS 15.7.7, rustc 1.97.1,
+release build. Save both test binaries (use `pipeline.into_run()` for the
+baseline), then alternate A/B, B/A, A/B with `--ignored --nocapture`.
+All six runs delivered every scheduled message in source order.
+
+| Interval | Lifecycle p99.9 µs, three runs | Scheduler p99.9 µs, three runs |
+| --- | --- | --- |
+| Hot receipt to writer | 219.49 / 89.12 / 104.28 | 17.19 / 19.49 / 17.16 |
+| Light receipt to writer | 5507.19 / 19.77 / 21.80 | 19.39 / 19.34 / 19.96 |
+| Hot scheduled to writer | 46558 / 310 / 202 | 396 / 1095 / 69652 |
+| Light scheduled to writer | 16211 / 140 / 129 | 358 / 946 / 46292 |
+
+Hot FIFO p99 improved from 39–47 µs to 0.98–1.36 µs. Background stalls
+dominate scheduled tails. The worst scheduler run reached 70 ms despite
+short FIFO residence. Initial sweeps of 1, 2 and 4 messages per phase did
+not identify an end-to-end winner.
+
+The two-second lifecycle probe above, in the same alternating order, fell
+from 55.25 / 49.41 / 51.07 million messages to 12.08 / 12.06 / 11.91 million.
+All windows counted zero allocations, reallocations and frees. The old loop
+filled the pool before draining, while the scheduler alternates short phases.
+A separate two-second `sample` of the initial scheduler found 944 top frames
+in clock functions. The old loop lacked phase time checks. This throughput
+regression remains open for [Phase 2](../roadmap.md#phase-2--pipeline).
+Repeat with real processing costs, per-source poll gaps, control delay,
+resource counters and publication timing before acceptance.
+
+#### Scheduler overrun recording
+
+The probe counts overruns and tracks maximum excess per slot and phase
+for the entire run, including warmup. It sends the fixed-size report after
+the worker loop exits. Latency samples still exclude warmup.
+
+On the same Mac and toolchain, alternate A/B, B/A, A/B on the uncommitted
+`33f778c` lifecycle worktree. Run the slow-pair command below with the
+original no-op writer hook (A) and scheduler recording enabled (B).
+All runs delivered both streams in order. B counted 2,750 / 2,762 / 2,761
+hot processing overruns, including 2,750 deliberately slow updates per run.
+Light scheduled p99.9 ranged from 136 to 38,742 µs (A) and 247 to 4,846 µs
+(B). Uncontrolled variation precludes a tail-latency conclusion.
+The separate two-second lifecycle probe with recording disabled processed
+9.46–11.79 million (A) and 11.78–12.07 million (B) messages with zero
+counted transfer allocations, reallocations or frees.
+
+#### One versus two messages with both time limits enabled
+
+On the same Mac and toolchain at `33f778c` plus the lifecycle changes, set
+`STRAIT_TEST_BATCH=1` or `2` for both the scheduling command and the lifecycle
+binary above. Keep both 50 µs limits. Run normal and `STRAIT_TEST_SLOW_PAIR=1`
+cases four times per setting in 1/2, 2/1, 2/1, 1/2 order. For the slow pair
+also run 2/2 with `STRAIT_TEST_NO_OVERRUNS=1` to disable recording in the
+same binary. Use three two-second lifecycle runs per setting. Medians follow.
+
+| Measurement | 1/1 | 2/2 |
+| --- | ---: | ---: |
+| Lifecycle transfers, million/s | 4.65 | 5.61 |
+| Normal hot FIFO p99, µs | 0.53 | 0.95 |
+| Normal light scheduled p99, µs | 84.33 | 73.61 |
+| Slow pair light scheduled p99, µs | 92.45 | 105.91 |
+| Slow pair control p99, µs | 0.73 | 0.83 |
+
+All scheduled runs delivered both streams in order. Hot FIFO p99 ranges
+were 0.52–0.73 and 0.93–1.01 µs. Light scheduled p99 reached 39.43 ms
+in one normal run. Keep 2/2 provisionally for throughput. Shorter FIFO
+waits alone do not establish earlier publication.
+
+At 2/2, slow pair control p99 ranged from 0.62–1.04 µs with recording
+and 0.69–0.98 µs without it. Before deferring recorder destruction until
+after shutdown it ranged from 0.62–1.09 µs with recording. These ranges
+overlap. Every recorded slow run counted at least 2,750 hot processing
+overruns. Lifecycle runs counted zero transfer allocations, reallocations
+and frees with recording disabled.
+
+#### Count-only experiment
+
+On the same Mac and lifecycle worktree, compare the default against temporary
+builds that omit the start and elapsed clock reads and time cutoff in
+`RoundState::run_phase`. Preserve timestamps, control deadlines, rotation, backlog
+handling and all FIFO checks. For the single-message variant set both count
+limits to 1. Production retains both bounds.
+
+```sh
+STRAIT_TEST_SLOW_PAIR=1 cargo test --locked --release --test pipeline_scheduling -- --ignored --nocapture
+```
+
+Every eighth hot burst starts with two simulated 65 µs updates. Control
+becomes ready at the end of the first. Measure delay until the next writer
+control poll (1,250 observations/run). These synthetic costs deliberately
+cross the 50 µs phase limit. They do not estimate real book costs.
+
+| Median across runs | Dual 2 | Count 2 | Count 1 |
+| --- | ---: | ---: | ---: |
+| Lifecycle, million messages/s | 5.93 | 20.94 | 18.93 |
+| Lifecycle with alternating SBE decode, million/s | 2.34 | 3.24 | 3.35 |
+| Normal hot FIFO p99, µs | 0.97 | 0.64 | 0.31 |
+| Slow pair control p99, µs | 0.84 | 74.24 | 0.54 |
+| Slow pair light scheduled p99, µs | 111.01 | 158.43 | 96.90 |
+
+Three two-second release runs per throughput case counted no transfer
+allocations, reallocations or frees. The decode variant used a preallocated
+decoder in the writer, alternating the incoming 128-level fixture and a
+static 3-level fixture. The earlier receive-first binary delivered 26.95
+million/s without decoding and 40.53 µs hot FIFO p99 in separate runs.
+Four runs per scheduled case used alternating order. Slow pair control p99
+ranges were 0.73–0.97, 66.36–94.89 and 0.44–0.62 µs respectively. Normal
+scheduled tails varied by milliseconds. No end-to-end improvement is established.
+
+Count 2 can defer control through another expensive update. Count 1 cannot
+accumulate a cross-turn backlog from an empty FIFO under normal processing.
+Check upstream delays, actual publication and recovery before relaxing the
+[phase limits](../architecture.md#fair-scheduling).
+
+#### Receive two and process one
+
+Repeat on the same host with the paired pre-receipt and backlog counters.
+Set `STRAIT_TEST_PROCESS=1` on the temporary count-only probe for 2/1.
+For lifecycle runs set the default process count to 1 in that copy.
+Columns show receive/process limits. Report medians of three two-second
+throughput runs and four runs per scheduled workload, alternating order.
+
+| Measurement | Dual 2/2 | Count 2/2 | Count 1/1 | Count 2/1 |
+| --- | ---: | ---: | ---: | ---: |
+| Transfers, million/s | 5.91 | 22.30 | 18.23 | 20.93 |
+| With alternating SBE decode, million/s | 2.39 | 3.42 | 3.38 | 3.36 |
+| Normal hot FIFO p99, µs | 1.06 | 0.65 | 0.29 | 1.90 |
+| Normal hot deliveries leaving queued input | 50% | 50% | 0% | 97.03% |
+| Slow pair control p99, µs | 0.86 | 102.83 | 0.75 | 0.72 |
+| Slow pair control p99.9, µs | 1.32 | 318.84 | 1.76 | 6.79 |
+
+All 32 scheduled runs passed order and delivery checks. All throughput
+windows counted zero allocations, reallocations and frees. With 2/1,
+one pending message reduces the next receive limit to one. Continuous
+input therefore keeps one message queued until a gap. Hot FIFO p99
+ranged from 1.81 to 1.95 µs versus 0.26–0.34 µs for 1/1. Hot scheduled
+p99 for 2/1 varied from 0.17 to 12.31 ms, almost entirely before receipt.
+The 2/1 and 1/1 decoding rates overlapped. These results do not support
+adopting 2/1 or establish which policy minimizes live publication latency.
 
 ### WebSocket neighbor interference
 

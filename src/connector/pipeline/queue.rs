@@ -45,15 +45,28 @@ impl ReaderConfig {
 /// Stable reader slot and supervisor-assigned connection generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Source {
-    pub reader: usize,
+    /// Zero-based position in pipeline configuration order, stable across reconnects.
+    pub slot_index: usize,
     pub generation: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loss {
+    Disconnected,
     ItemLimit,
     ByteLimit,
     ReceiptOrderExhausted,
+}
+
+/// Tells the slot whether a received message requires source retirement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(super) enum ReceiveOutcome {
+    Enqueued,
+    /// The source differs or its continuity was already lost.
+    Ignored,
+    /// This message broke continuity. Retire the source once.
+    Lost(Loss),
 }
 
 /// A source was rejected or the active connection lost delivery continuity.
@@ -119,12 +132,19 @@ pub struct ReaderQueue {
 impl ReaderQueue {
     /// Reserve one reader's slots using its assigned source and limits.
     pub fn new(source: Source, limits: Limits) -> Result<Self, SetupError> {
-        Self::reserve(source.reader, ReaderConfig::new(source.generation, limits)?)
+        Self::reserve(
+            source.slot_index,
+            ReaderConfig::new(source.generation, limits)?,
+        )
     }
 
-    pub(super) fn reserve(reader: usize, config: ReaderConfig) -> Result<Self, SetupError> {
+    /// Preallocate the FIFO for a validated reader configuration at its assigned slot.
+    pub(super) fn reserve(slot_index: usize, config: ReaderConfig) -> Result<Self, SetupError> {
         let ReaderConfig { generation, limits } = config;
-        let source = Source { reader, generation };
+        let source = Source {
+            slot_index,
+            generation,
+        };
         let mut pending = VecDeque::new();
         pending
             .try_reserve_exact(limits.items)
@@ -145,8 +165,11 @@ impl ReaderQueue {
         self.boundary.source
     }
 
-    pub fn cutoff(&self) -> Cutoff {
-        self.boundary
+    /// Capture the first receipt eligible for a same-connection rebuild.
+    /// Return the recorded loss until a newer generation restores continuity.
+    pub fn rebuild_cutoff(&self) -> Result<Cutoff, DeliveryError> {
+        self.check_continuity()?;
+        Ok(self.boundary)
     }
 
     pub fn depth(&self) -> usize {
@@ -173,8 +196,9 @@ impl ReaderQueue {
             && self.retained_bytes < self.limits.retained_bytes
     }
 
-    /// A failed delivery latches loss outside the FIFO, blocking further reads
-    /// and application until the supervisor replaces the connection.
+    /// Return `Ok(())` only when the message enters the FIFO. A mismatched
+    /// source leaves the queue unchanged. A delivery failure for the active
+    /// source blocks further enqueue and dequeue until replacement.
     pub fn enqueue(
         &mut self,
         source: Source,
@@ -185,6 +209,31 @@ impl ReaderQueue {
             return Err(DeliveryError::Inactive(source));
         }
         self.check_continuity()?;
+        self.push_active(received_at, payload)
+            .map_err(|loss| DeliveryError::Lost(source, loss))
+    }
+
+    /// Ignore late messages and report a new loss only once so the slot can retire the source.
+    pub(super) fn receive(
+        &mut self,
+        source: Source,
+        received_at: Instant,
+        payload: Vec<u8>,
+    ) -> ReceiveOutcome {
+        if self.source() != source || self.loss.is_some() {
+            return ReceiveOutcome::Ignored;
+        }
+        match self.push_active(received_at, payload) {
+            Ok(()) => ReceiveOutcome::Enqueued,
+            Err(loss) => ReceiveOutcome::Lost(loss),
+        }
+    }
+
+    /// After the caller verifies continuity, assign receipt order and charge buffer capacity.
+    /// Record any failure outside the FIFO so a full queue cannot hide a loss.
+    #[inline]
+    fn push_active(&mut self, received_at: Instant, payload: Vec<u8>) -> Result<(), Loss> {
+        let source = self.source();
         let receipt = self.boundary.next_receipt;
         let loss = if self.depth() == self.limits.items {
             Loss::ItemLimit
@@ -204,7 +253,28 @@ impl ReaderQueue {
             Loss::ReceiptOrderExhausted
         };
         self.loss = Some(loss);
-        Err(DeliveryError::Lost(source, loss))
+        Err(loss)
+    }
+
+    /// Return the loss only if this disconnect breaks continuity for the active source.
+    pub(super) fn disconnect(&mut self, source: Source) -> Option<Loss> {
+        if self.source() != source || self.loss.is_some() {
+            return None;
+        }
+        self.loss = Some(Loss::Disconnected);
+        self.loss
+    }
+
+    /// Return true only when a newer generation replaces the matching retired source.
+    pub(super) fn replace_retired(&mut self, retired: Source, generation: u64) -> bool {
+        if self.source() == retired && self.loss.is_some() && generation > retired.generation {
+            self.install(Source {
+                slot_index: retired.slot_index,
+                generation,
+            });
+            return true;
+        }
+        false
     }
 
     pub fn check_continuity(&self) -> Result<(), DeliveryError> {
@@ -227,12 +297,18 @@ impl ReaderQueue {
     /// After invalidation and producer retirement, reuse slots for a newer generation.
     pub fn reconnect(&mut self, generation: u64) -> Result<Source, DeliveryError> {
         let replacement = Source {
-            reader: self.source().reader,
+            slot_index: self.source().slot_index,
             generation,
         };
         if generation <= self.source().generation {
             return Err(DeliveryError::Inactive(replacement));
         }
+        self.install(replacement);
+        Ok(replacement)
+    }
+
+    /// Discard the old backlog and reset byte accounting and receipt order for the new source.
+    fn install(&mut self, replacement: Source) {
         self.pending.clear();
         self.retained_bytes = 0;
         self.loss = None;
@@ -240,7 +316,6 @@ impl ReaderQueue {
             source: replacement,
             next_receipt: 0,
         };
-        Ok(replacement)
     }
 }
 
@@ -259,7 +334,7 @@ mod tests {
     #[test]
     fn rejects_invalid_limits_before_reserving_slots() {
         let source = Source {
-            reader: 0,
+            slot_index: 0,
             generation: 1,
         };
         for invalid in [limits(0, 4), limits(usize::MAX, 0)] {
@@ -279,7 +354,7 @@ mod tests {
         let share = limits(1, 8);
         let mut busy = ReaderQueue::new(
             Source {
-                reader: 0,
+                slot_index: 0,
                 generation: 7,
             },
             share,
@@ -287,7 +362,7 @@ mod tests {
         .unwrap();
         let mut peer = ReaderQueue::new(
             Source {
-                reader: 1,
+                slot_index: 1,
                 generation: 7,
             },
             share,
@@ -313,15 +388,28 @@ mod tests {
     #[test]
     fn loss_on_first_input_blocks_empty_evidence_until_reconnect() {
         let source = Source {
-            reader: 0,
+            slot_index: 0,
             generation: 1,
         };
         let mut queue = ReaderQueue::new(source, limits(1, 1)).unwrap();
         let loss = DeliveryError::Lost(source, Loss::ByteLimit);
-        assert_eq!(queue.enqueue(source, Instant::now(), vec![0; 2]), Err(loss));
+        let now = Instant::now();
+        assert_eq!(
+            queue.receive(source, now, vec![0; 2]),
+            ReceiveOutcome::Lost(Loss::ByteLimit)
+        );
+        assert_eq!(queue.receive(source, now, vec![1]), ReceiveOutcome::Ignored);
+        assert_eq!(queue.depth(), 0);
         assert_eq!(queue.evidence(), Err(loss));
-        queue.reconnect(2).unwrap();
+        assert_eq!(queue.rebuild_cutoff().unwrap_err(), loss);
+        let replacement = queue.reconnect(2).unwrap();
+        assert_eq!(queue.receive(source, now, vec![2]), ReceiveOutcome::Ignored);
         assert_eq!(queue.evidence(), Ok(QueueEvidence::Empty));
+        assert_eq!(
+            queue.receive(replacement, now, vec![3]),
+            ReceiveOutcome::Enqueued
+        );
+        assert_eq!(queue.dequeue().unwrap().unwrap().payload(), [3]);
     }
 
     #[test]
@@ -329,7 +417,7 @@ mod tests {
         let budget = limits(3, 8);
         let mut queue = ReaderQueue::new(
             Source {
-                reader: 0,
+                slot_index: 0,
                 generation: 3,
             },
             budget,
@@ -349,15 +437,19 @@ mod tests {
         assert!(!queue.can_receive());
         assert!(queue.reconnect(3).is_err());
         assert_eq!(queue.enqueue(old, now, vec![3]), Err(loss));
+        assert_eq!(queue.rebuild_cutoff().unwrap_err(), loss);
         let current = queue.reconnect(4).unwrap();
         assert_eq!((queue.depth(), queue.retained_bytes()), (0, 0));
-        assert!(!held.belongs_to(queue.cutoff()));
+        let cutoff = queue.rebuild_cutoff().unwrap();
+        assert!(!held.belongs_to(cutoff));
         assert_eq!(
             queue.enqueue(old, now, vec![4]),
             Err(DeliveryError::Inactive(old))
         );
         queue.enqueue(current, now, vec![5; 8]).unwrap();
-        assert_eq!(queue.dequeue().unwrap().unwrap().payload(), [5; 8]);
+        let accepted = queue.dequeue().unwrap().unwrap();
+        assert!(accepted.belongs_to(cutoff));
+        assert_eq!(accepted.payload(), [5; 8]);
         assert_eq!(held.payload(), [0; 8]);
     }
 
@@ -366,7 +458,7 @@ mod tests {
         let budget = limits(3, 3);
         let mut queue = ReaderQueue::new(
             Source {
-                reader: 0,
+                slot_index: 0,
                 generation: 1,
             },
             budget,
@@ -375,10 +467,10 @@ mod tests {
         let source = queue.source();
         let first = Instant::now();
         let later = first + Duration::from_micros(3);
-        let peer = queue.cutoff();
+        let peer = queue.rebuild_cutoff().unwrap();
         queue.enqueue(source, first, vec![1]).unwrap();
         queue.enqueue(source, later, vec![2]).unwrap();
-        let rebuilt = queue.cutoff();
+        let rebuilt = queue.rebuild_cutoff().unwrap();
         let payload = vec![3];
         let storage = payload.as_ptr();
         queue.enqueue(source, later, payload).unwrap();

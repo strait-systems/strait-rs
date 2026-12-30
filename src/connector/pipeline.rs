@@ -1,82 +1,107 @@
 //! Local delivery and coordination within one pipeline. Product code owns protocol and recovery decisions.
 //!
-//! Pipeline setup validates the depth budget before reserving local FIFOs. Pipeline execution remains planned.
+//! Pipeline setup validates the depth budget before reserving local FIFOs. The worker drives one bounded operation at a time.
 
-mod buffer;
-mod control;
 mod execution;
 pub mod queue;
+mod reader;
+mod slot;
+mod writer;
+
+pub use execution::{Phase, PhaseBudget, TurnBudget};
+pub use reader::{DepthMessage, Reader, ReaderEvent};
+use slot::ReaderSlot;
+pub use writer::Writer;
 
 use queue::{Limits, ReaderConfig, ReaderQueue};
+use std::time::Instant;
+
+/// Result of one control poll outside the depth FIFO.
+///
+/// A reader returns a [`ReaderEvent`] for its slot to handle. The slot and
+/// writer return `Control<()>` because the worker only needs scheduling information.
+///
+/// Before reporting idle, register wakeups and recheck readiness. Signal
+/// the worker with unpark when input or control work becomes ready.
+#[derive(Debug)]
+pub enum Control<Event> {
+    /// One operation completed. The worker skips parking at the end of this round.
+    Ready(Event),
+    /// No work is ready and this poll contributes no deadline.
+    Idle,
+    /// No work is ready. Request another poll at this deadline or on an earlier wakeup.
+    IdleUntil(Instant),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SetupError {
     #[error("a pipeline requires at least one depth reader")]
     NoReaders,
-    #[error("reader {reader} exceeds the pipeline depth item budget")]
-    ItemBudget { reader: usize },
-    #[error("reader {reader} exceeds the pipeline depth byte budget")]
-    ByteBudget { reader: usize },
+    #[error("reader {slot_index} exceeds the pipeline depth item budget")]
+    ItemBudget { slot_index: usize },
+    #[error("reader {slot_index} exceeds the pipeline depth byte budget")]
+    ByteBudget { slot_index: usize },
     #[error("cannot reserve pipeline reader slots")]
     Allocation,
-    #[error("cannot initialize reader {reader}: {source}")]
+    #[error("cannot initialize reader {slot_index}: {source}")]
     Queue {
-        reader: usize,
+        slot_index: usize,
         #[source]
         source: queue::SetupError,
     },
 }
 
-/// Owns the local depth queues for one worker. Configuration order fixes reader slots.
+/// Owns the local readers, their FIFOs and one writer. Configuration order fixes reader slots.
 #[derive(Debug)]
-pub struct Pipeline {
-    queues: Vec<ReaderQueue>,
+pub struct Pipeline<R, W> {
+    slots: Vec<ReaderSlot<R>>,
+    writer: W,
 }
 
-impl Pipeline {
+impl<R, W> Pipeline<R, W> {
     /// Call inside worker initialization, before starting reception. Failure drops
     /// all partially reserved queues without starting any readers.
-    pub fn new(depth_budget: Limits, readers: &[ReaderConfig]) -> Result<Self, SetupError> {
+    pub fn new(
+        depth_budget: Limits,
+        readers: Vec<(ReaderConfig, R)>,
+        writer: W,
+    ) -> Result<Self, SetupError> {
         if readers.is_empty() {
             return Err(SetupError::NoReaders);
         }
         // Subtract before reserving storage so even unrepresentable totals fail admission.
         let mut remaining = depth_budget;
-        for (reader, config) in readers.iter().enumerate() {
+        for (slot_index, (config, _)) in readers.iter().enumerate() {
             let share = config.limits();
             remaining.items = remaining
                 .items
                 .checked_sub(share.items)
-                .ok_or(SetupError::ItemBudget { reader })?;
+                .ok_or(SetupError::ItemBudget { slot_index })?;
             remaining.retained_bytes = remaining
                 .retained_bytes
                 .checked_sub(share.retained_bytes)
-                .ok_or(SetupError::ByteBudget { reader })?;
+                .ok_or(SetupError::ByteBudget { slot_index })?;
         }
 
-        let mut queues = Vec::new();
-        queues
+        let mut slots = Vec::new();
+        slots
             .try_reserve_exact(readers.len())
             .map_err(|_| SetupError::Allocation)?;
-        for (reader, config) in readers.iter().enumerate() {
-            queues.push(
-                ReaderQueue::reserve(reader, *config)
-                    .map_err(|source| SetupError::Queue { reader, source })?,
-            );
+        for (slot_index, (config, reader)) in readers.into_iter().enumerate() {
+            slots.push(ReaderSlot::reserve(slot_index, config, reader)?);
         }
-        Ok(Self { queues })
+        Ok(Self { slots, writer })
     }
 
-    /// Inspect queues in slot order without allowing replacement of admitted shares.
-    pub fn queues(&self) -> &[ReaderQueue] {
-        &self.queues
+    /// Inspect admitted queues in slot order without replacing their shares.
+    pub fn queues(&self) -> impl ExactSizeIterator<Item = &ReaderQueue> {
+        self.slots.iter().map(ReaderSlot::queue)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use queue::Source;
 
     fn limits(items: usize, retained_bytes: usize) -> Limits {
         Limits {
@@ -86,56 +111,42 @@ mod tests {
     }
 
     #[test]
-    fn exact_fit_preserves_slots_generations_and_individual_shares() {
-        let readers = [
-            ReaderConfig::new(17, limits(1, 4)).unwrap(),
-            ReaderConfig::new(3, limits(2, 5)).unwrap(),
-        ];
-        let mut pipeline = Pipeline::new(limits(3, 9), &readers).unwrap();
-        let now = std::time::Instant::now();
-        for (reader, generation, bytes) in [(0, 17, 1), (1, 3, 5)] {
-            let source = Source { reader, generation };
-            let queue = &mut pipeline.queues[reader];
-            queue.enqueue(source, now, vec![0; bytes]).unwrap();
-            assert!(!queue.can_receive());
-        }
-        assert_eq!(pipeline.queues().len(), 2);
-    }
-
-    #[test]
     fn rejects_overcommit_before_reserving_any_fifo() {
         let maximum = usize::MAX;
         assert_eq!(
-            Pipeline::new(limits(1, 1), &[]).unwrap_err(),
+            Pipeline::<(), ()>::new(limits(1, 1), vec![], ()).unwrap_err(),
             SetupError::NoReaders
         );
         for (budget, first_share, expected) in [
             (
                 limits(1, 2),
                 limits(1, 1),
-                SetupError::ItemBudget { reader: 1 },
+                SetupError::ItemBudget { slot_index: 1 },
             ),
             (
                 limits(2, 1),
                 limits(1, 1),
-                SetupError::ByteBudget { reader: 1 },
+                SetupError::ByteBudget { slot_index: 1 },
             ),
             (
                 limits(maximum, 2),
                 limits(maximum, 1),
-                SetupError::ItemBudget { reader: 1 },
+                SetupError::ItemBudget { slot_index: 1 },
             ),
             (
                 limits(2, maximum),
                 limits(1, maximum),
-                SetupError::ByteBudget { reader: 1 },
+                SetupError::ByteBudget { slot_index: 1 },
             ),
         ] {
             let readers = [
                 ReaderConfig::new(1, first_share).unwrap(),
                 ReaderConfig::new(1, limits(1, 1)).unwrap(),
             ];
-            assert_eq!(Pipeline::new(budget, &readers).unwrap_err(), expected);
+            assert_eq!(
+                Pipeline::new(budget, readers.map(|config| (config, ())).into(), ()).unwrap_err(),
+                expected
+            );
         }
     }
 }

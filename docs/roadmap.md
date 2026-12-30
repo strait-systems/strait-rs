@@ -5,11 +5,11 @@
 Binance Spot has an [offline protocol core](../tests/fixtures/binance/spot/README.md#offline-protocol)
 and [offline benchmarks](engineering/testing.md#component-benchmarks).
 Runtime supports dedicated worker lifecycle and optional Linux CPU placement.
-The pipeline module provides local depth FIFOs. L2 storage and USDⓈ-M are scaffolding.
+The pipeline coordinates local depth FIFOs and reader lifecycles. L2 storage and USDⓈ-M are scaffolding.
 No live connector or integrated book has passed acceptance.
 
 **Next work** is to run [placement tests](../tests/runtime.rs) on Linux and
-coordinate pipeline lifecycle in [Phase 2](#phase-2--pipeline).
+validate scheduling under load in [Phase 2](#phase-2--pipeline).
 
 ## Development principles
 
@@ -60,13 +60,15 @@ require evidence before adoption.
 - [x] Validate aggregate item and retained-byte limits in [Pipeline setup](../src/connector/pipeline.rs)
   before allocating FIFOs. Assign stable reader slots with supervisor generations.
   [Failed setup](../tests/pipeline_setup.rs) prevents reception.
-- [ ] Coordinate pipeline readiness, cancellation and failure propagation.
-  Verify reader reconnects preserve the worker, writer and healthy peers.
-- [ ] Implement [fair scheduling](architecture.md#fair-scheduling) for 1:1 and N:1
+- [x] Coordinate pipeline readiness, cancellation and failure propagation.
+  [Test reader reconnects](../tests/pipeline_lifecycle.rs) on the same worker
+  with the same writer and healthy peers.
+- [x] Implement [fair scheduling](architecture.md#fair-scheduling) for 1:1 and N:1
   pipelines. Test rotation, separate receive and processing limits, idle wakeups
   and overruns with a deterministic clock.
 - [ ] Run the [fairness scenarios](engineering/testing.md#pipeline-fairness)
-  with synthetic sources. Repeat with live-path components as they land.
+  with synthetic sources. Investigate [clock overhead and throughput](engineering/testing.md#pipeline-scheduling-probe)
+  and repeat with live-path components as they land.
 - [ ] Measure depth, oldest input age and residence time per FIFO. Overflow one
   source and verify independent failure delivery and progress on healthy peers.
 

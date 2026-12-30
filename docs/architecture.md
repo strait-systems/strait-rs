@@ -71,8 +71,8 @@ best prices alone cannot reconstruct a full book for replay.
 Most modules are placeholders. The Spot protocol core implements decoding and a pure
 sequence gate; see [its exact scope](../tests/fixtures/binance/spot/README.md#offline-protocol). The following layout describes
 the initial Binance scope. Runtime implements dedicated worker lifecycle and optional
-Linux CPU placement verification. The pipeline module provides local depth FIFOs. Pipeline
-scheduling remains planned. Product connectors define their own readers, writers, and
+Linux CPU placement verification. The pipeline schedules bounded receive and processing phases
+over local depth FIFOs. Product connectors define their own readers, writers, and
 supervisors as those capabilities land.
 
 ```text
@@ -96,9 +96,10 @@ src/
 ├── connector/
 │   ├── pipeline.rs             # Bounded delivery and worker coordination
 │   ├── pipeline/
+│   │   ├── reader.rs
+│   │   ├── writer.rs
+│   │   ├── slot.rs
 │   │   ├── queue.rs
-│   │   ├── control.rs
-│   │   ├── buffer.rs
 │   │   └── execution.rs
 │   ├── binance.rs              # Binance product namespace
 │   └── binance/
@@ -402,6 +403,38 @@ Initialize and run pipeline state on the same thread. Check the stop flag
 between bounded phases and before parking. A stop request wakes a parked
 thread. Other waits require their own cancellation or deadline.
 
+In the worker initializer, pair each [Reader](../src/connector/pipeline/reader.rs)
+with its configuration and pass the pairs and one [Writer](../src/connector/pipeline/writer.rs)
+to `Pipeline::new`. Return [Pipeline::into_run](../src/connector/pipeline/execution.rs)
+after setup. Each [slot](../src/connector/pipeline/slot.rs) owns one reader
+and its FIFO. Only that FIFO's installed source can deliver depth.
+
+The [scheduler](../src/connector/pipeline/execution.rs) starts in configuration
+order and moves the previous last slot to the front of the next visit order.
+Slot identities stay fixed. Each visit polls control even for full or retired
+readers, then runs independently bounded receive and processing phases.
+Check control again before draining. When a previous turn left a backlog,
+limit reception to one message to leave processing capacity for catch-up.
+Use `Pipeline::into_run_with_budget` to configure both phases. To also record
+overruns, pass a bounded, nonblocking recorder to `Pipeline::into_run_with_overruns`.
+The scheduler reports the source, phase and excess time on the worker thread.
+The other entry points discard these observations. See [fair scheduling](#fair-scheduling)
+and the [offline measurements](engineering/testing.md#pipeline-scheduling-probe).
+
+Readers and the writer report [Control](../src/connector/pipeline.rs) results
+outside the FIFO. Arm wakeups and recheck readiness before reporting idle.
+The loop combines progress and deadlines across all slots and the writer.
+After an idle round, the worker parks until a wakeup or the earliest deadline.
+
+On first loss the FIFO blocks delivery, the writer invalidates dependent books
+and the reader stops that generation. The slot keeps polling control for
+supervisor-approved replacements. Its next poll sees the installed source.
+Stop or an endpoint error runs local shutdown before returning to the worker.
+If source invalidation fails, writer shutdown invalidates all remaining output
+before the slot stops that generation.
+Panic and pre-run cancellation rely on resource drop and supervision, so
+initialization must leave traffic and publication disabled.
+
 Request stop for all affected pipelines before waiting. Each `shutdown()`
 starts a temporary helper to join one worker through thread-local destruction.
 The helper exits after reporting the result. Both channels hold one item.
@@ -431,8 +464,12 @@ Configuration order assigns stable reader slots. Each slot pairs its supervisor'
 generation with one [ReaderQueue](../src/connector/pipeline/queue.rs). Each queue
 reserves its own slots and charges queued vectors by capacity. Dequeue transfers storage
 to the writer, which must budget any retained recovery inputs separately. A failed
-delivery blocks draining until reconnect. The writer captures a cutoff at each
-rebuild and checks it after routing. Reader slots are pipeline-local and connection
+delivery blocks draining until reconnect. Writer control polls borrow the visited
+reader's FIFO even when idle. Depth processing borrows the same FIFO after dequeue,
+so its oldest pending receipt excludes the input being processed.
+At each same-connection rebuild the writer captures a cutoff with
+`ReaderQueue::rebuild_cutoff` and checks it after routing. A retired source
+returns its recorded loss instead of a cutoff. Reader slots are pipeline-local and connection
 generations must increase on replacement.
 
 A sequence gap or overflow invalidates every book whose continuity is uncertain.
