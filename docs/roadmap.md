@@ -8,8 +8,8 @@ Runtime supports dedicated worker lifecycle and optional Linux CPU placement.
 The pipeline coordinates local depth FIFOs and reader lifecycles. L2 storage and USDⓈ-M are scaffolding.
 No live connector or integrated book has passed acceptance.
 
-**Next work** is to run [placement tests](../tests/runtime.rs) on Linux and
-validate scheduling under load in [Phase 2](#phase-2--pipeline).
+**Next work** is to compare pinned and unpinned scheduling on Linux and
+build the [L2 book](#phase-3--l2-book).
 
 ## Development principles
 
@@ -45,7 +45,7 @@ keeping sequence and recovery rules local.
 - [x] Start [workers](../src/runtime/worker.rs), confirm readiness, report panic or exit and join on shutdown.
 - [x] Verify requested [pipeline placement](architecture.md#pipeline-placement) before
   worker initialization and report actual CPU placement.
-- [ ] Evaluate affinity, NUMA and memory locking against measured workloads.
+- [ ] Evaluate affinity, NUMA and memory locking against measured workloads. [#21](https://github.com/strait-systems/strait-rs/issues/21)
 
 **Acceptance** · Tests cover partial startup, placement failure, panic and shutdown
 timeout. Owners retain outstanding handles until join. Optional platform policies
@@ -66,11 +66,16 @@ require evidence before adoption.
 - [x] Implement [fair scheduling](architecture.md#fair-scheduling) for 1:1 and N:1
   pipelines. Test rotation, separate receive and processing limits, idle wakeups
   and overruns with a deterministic clock.
-- [ ] Run the [fairness scenarios](engineering/testing.md#pipeline-fairness)
-  with synthetic sources. Investigate [clock overhead and throughput](engineering/testing.md#pipeline-scheduling-probe)
-  and repeat with live-path components as they land.
-- [ ] Measure depth, oldest input age and residence time per FIFO. Overflow one
-  source and verify independent failure delivery and progress on healthy peers.
+- [x] Exercise synthetic mixed, flooded, idle and over-budget turns and
+  [investigate clock overhead and throughput](engineering/testing.md#scheduler-cost-under-load). [#20](https://github.com/strait-systems/strait-rs/issues/20)
+- [ ] Repeat the [fairness scenarios](engineering/testing.md#pipeline-fairness)
+  with live-path components as they land. [#26](https://github.com/strait-systems/strait-rs/issues/26)
+- [ ] Recheck throughput and tail latency on a pinned reference worker. [#22](https://github.com/strait-systems/strait-rs/issues/22)
+- [ ] Evaluate [phase timing optimizations](https://github.com/strait-systems/strait-rs/issues/19)
+  with representative writer work while preserving control progress.
+- [x] Measure [synthetic FIFO depth, oldest input age and residence time](engineering/testing.md#synthetic-reader-load).
+  [Overflow one source](../tests/pipeline_lifecycle.rs) and verify independent
+  failure delivery and progress on healthy peers.
 
 **Acceptance** · Tests verify ordering and safe buffer reuse. A full or idle queue
 cannot hide cancellation, peer failure or overflow. Lost continuity stops further
@@ -84,7 +89,8 @@ application from the affected cycle.
 - [ ] Replay ordered batches against an [independent reference book](engineering/testing.md#independent-correctness-reference).
 
 **Acceptance** · Compare all retained levels and best prices after each action.
-Test precision, ordering, empty sides and capacity failures.
+Test precision, ordering, empty sides and capacity failures. Profile large
+Spot batches once the writer integrates the book. [#24](https://github.com/strait-systems/strait-rs/issues/24)
 
 ## Phase 4 — Exchange Connectors
 
@@ -104,7 +110,8 @@ must pass [offline acceptance](engineering/testing.md#connector-acceptance) and
 [Phase 4 connection checks](engineering/connections.md#acceptance-and-observability)
 for alignment, gaps, disconnects, overflow, stale inputs, bounded retries and
 shutdown. Record per-product decode, sync and queue residence p50, p95, p99
-and p99.9. Live checks remain optional.
+and p99.9. Extend offline Spot fuzz coverage ([#23](https://github.com/strait-systems/strait-rs/issues/23)).
+Live checks remain optional.
 
 ## Phase 5 — Integration
 
@@ -113,7 +120,7 @@ and p99.9. Live checks remain optional.
 - [ ] Replay both products through the same engine with separate book instances.
 - [ ] Rebuild the [instrument catalog](architecture.md#instrument-identity-and-metadata)
   with reordered symbols and verify that old inputs and views cannot be
-  interpreted using the new mapping.
+  interpreted using the new mapping. [#25](https://github.com/strait-systems/strait-rs/issues/25)
 - [ ] Publish ordered `Syncing`, `Live` and `Invalid` transitions and independent freshness.
 - [ ] Publish one [latest view](architecture.md#consumer-views-and-validity) per
   instrument and support independent, on-demand reads of complete snapshots.

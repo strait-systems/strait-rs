@@ -72,6 +72,20 @@ together when splitting would break the build.
 5. Follow the [PR description guidelines](#pr-descriptions) and the
    [review disposition process](.github/ai-review.md) for the revision being merged.
 
+## Deferred work and issue closure
+
+Search existing GitHub Issues before opening one. Create or update an issue
+for each deferred fix, review finding, measurement gap or latency optimization.
+Group work that shares one acceptance decision. Include the originating PR or
+evidence, what remains, how to verify it and any prerequisite or milestone.
+Link the issue from the relevant PR and roadmap entry where applicable.
+
+Use `Refs #123` in the PR body for partial progress. When the change meets the
+issue's acceptance criteria, use `Closes #123` for each resolved issue in the
+PR targeting the default branch (currently `dev`). GitHub closes it on merge.
+For a different target, carry the closing reference into the integrating PR.
+Verify closure after merge. See [GitHub's linking rules](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
+
 ## PR descriptions
 
 Aim for a 30-second first read. Open with the problem, why it matters and

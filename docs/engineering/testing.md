@@ -122,8 +122,8 @@ recording their versions and capture commands rather than mandating a single too
 Keep benchmarks in `benches/` and raw captures locally or in linked CI artifacts.
 Record the initial baseline and profile in the implementation PR. Summarize
 comparisons and decisions in each PR so they remain clear after artifacts expire.
-Link unresolved regressions to the [roadmap](../roadmap.md) or an issue with
-the workload, observed change and remaining checks.
+Track unresolved regressions in [GitHub Issues](../../CONTRIBUTING.md#deferred-work-and-issue-closure)
+with the workload, observed change and remaining checks.
 
 Include the following evidence in performance-sensitive PRs.
 
@@ -491,10 +491,107 @@ from 55.25 / 49.41 / 51.07 million messages to 12.08 / 12.06 / 11.91 million.
 All windows counted zero allocations, reallocations and frees. The old loop
 filled the pool before draining, while the scheduler alternates short phases.
 A separate two-second `sample` of the initial scheduler found 944 top frames
-in clock functions. The old loop lacked phase time checks. This throughput
-regression remains open for [Phase 2](../roadmap.md#phase-2--pipeline).
+in clock functions. The old loop lacked phase time checks. See the [clock comparison](#scheduler-cost-under-load).
+Track the throughput regression in [#19](https://github.com/strait-systems/strait-rs/issues/19).
 Repeat with real processing costs, per-source poll gaps, control delay,
 resource counters and publication timing before acceptance.
+
+#### Synthetic reader load
+
+Run the release probe above with each environment setting below. The mixed
+case adds an idle reader to the default load. Flood offers 32 large messages
+per reader every tick. Each reader must be polled and each stream must drain
+in order. The probe tags each payload with its sequence and the interval
+since the preceding depth poll. It reports gaps ending in delivery separately
+when the input was already due at the preceding poll and when it arrived
+later. Gaps ending in empty polls are excluded. At writer entry, depth and
+retained bytes exclude the dequeued input. Oldest age samples only nonempty
+queues. Sample storage is reserved before the run.
+
+Single unpinned runs on x86-64 macOS (Darwin 24.6, rustc 1.97.1, release,
+`d314189` with the probe changes). Values are p99.9 µs by active slot,
+with 320,000 large or 10,000 small deliveries per slot after warmup.
+
+| Environment | Scheduled to writer | Receipt to writer |
+| --- | --- | --- |
+| `STRAIT_TEST_LOAD=mixed` | 174.91 / 120.72 | 18.62 / 15.35 |
+| `STRAIT_TEST_LOAD=flood` | 238.73 / 238.70 | 17.71 / 17.29 |
+| `STRAIT_TEST_LOAD=mixed STRAIT_TEST_BATCH=32 STRAIT_TEST_PROCESS=1` | 192.76 / 135.77 | 103.48 / 16.31 |
+| `STRAIT_TEST_LOAD=flood STRAIT_TEST_SLOW_PAIR=1` | 78061.76 / 77815.81 | 75.97 / 17.34 |
+
+The 32/1 case left up to 31 messages (65,038 B) after dequeue. Oldest
+pending age reached 102.07 µs at p99.9 across 310,368 nonempty samples.
+The light peer drained all inputs. See [lifecycle tests](../../tests/pipeline_lifecycle.rs)
+for independent byte overflow invalidation and peer progress. Slow pairs
+serviced 1,250 measured controls with 13.87 µs p99.9 and 6.09 ms maximum
+delay. Large scheduled delays on both readers warrant a pinned rerun.
+
+Alternate the default release binaries from `d314189` and the expanded
+probe A/B, B/A, A/B with `--ignored --nocapture`. Hot FIFO p99.9 ranged
+from 19.00–19.57 µs before and 19.05–19.92 µs after. Scheduled p99.9
+varied from 7.49–47.83 ms and 3.44–15.74 ms respectively. Instrumentation
+cost remains inconclusive.
+
+#### Scheduler cost under load
+
+Repeat the four cases above three times on the same unpinned i5-8257U
+(8 GiB, default release flags, uncontrolled background load). Count delivery
+from scheduled start through final buffer return, including warmup. The last
+burst arrives one tick before the nominal 1.1 s window ends, so measured
+rates can slightly exceed offered rates. All 363,000 mixed or 704,000 flood
+inputs drained in order at approximately 330k or 640k messages/s respectively.
+
+| Load | Scheduled p99.9 range in µs, slot 0 / slot 1 | Slot 0 FIFO p99.9 in µs |
+| --- | --- | --- |
+| Mixed | 156–314 / 108–189 | 19–22 |
+| Flood | 499–5,412 / 498–5,413 | 14–21 |
+| Mixed 32/1 | 163–61,271 / 115–44,806 | 101–268 |
+| Flood with slow pairs | 273–677 / 270–676 | 74–79 |
+
+All 1,250 measured controls per run preceded the second slow update
+(p99.9 0.98–9.00 µs, max 21.47 µs). The earlier 78 ms tail did not recur
+in these slow runs. The mixed 32/1 stalls still warrant a pinned rerun.
+Alternating the default probe before and after adding the control assertion
+and rate report (A/B, B/A, A/B) gave hot FIFO p99.9 of 20.50–21.35 and
+21.11–22.79 µs. Scheduled p99.9 varied from 171–794 to 193–18,345 µs.
+The small sample and variable stalls leave the overhead unresolved.
+
+In a separate temporary flood build, bracket each `run_phase`, `run_round`
+and idle wait with `Instant` on the worker. Record FIFO depth changes and
+durations in preallocated vectors from the round after 32,000 slot 0
+deliveries. Sort after shutdown. One diagnostic run gave these nearest-rank
+values including instrumentation. Empty receives are included.
+
+| Interval | Samples | p50 / p95 / p99 / p99.9 / max ns |
+| --- | ---: | --- |
+| Round excluding wait | 169,274 | 2286 / 4010 / 16412 / 42473 / 202719 |
+| Idle wait | 9,240 | 54906 / 78916 / 102847 / 127735 / 246711 |
+| Receive 0 | 169,274 | 430 / 739 / 796 / 1340 / 83917 |
+| Receive 1 | 169,274 | 429 / 738 / 796 / 1373 / 67464 |
+| Process 0 | 160,013 | 499 / 838 / 4576 / 19257 / 118606 |
+| Process 1 | 160,005 | 494 / 832 / 4433 / 20455 / 69197 |
+
+Each slot received and processed two messages per nonempty phase except
+for 26 single-message phases of each kind on slot 0 and 10 on slot 1.
+
+Repeat the [lifecycle probe](#pipeline-lifecycle) on `d314189` with
+`STRAIT_TEST_BATCH` set to 2 and 32 (A/B, B/A, A/B). Two-second runs
+delivered 5.68–6.10 and 7.83–8.22 million/s, with zero counted transfer
+allocations, reallocations or frees, 1.91–1.98 s user and 0–0.01 s system CPU.
+The separate default CPU sample found 465 top frames in `mach_absolute_time`
+and 366 in `clock_gettime_nsec_np`. Repeating the [count-only experiment](#count-only-experiment)
+at batch 2 gave 5.76–6.13 million/s with both limits and 22.15–23.04
+million/s with only counts. This comparison includes elapsed checks and
+the cutoff. Keep both limits for control progress during slow updates.
+
+Sample macOS `proc_pidinfo(PROC_PIDTASKINFO)` at 0.3 and 0.9 s after launch.
+One lifecycle, mixed and flood run showed 0 / 5,738 / 5,826 Mach calls
+and zero Unix calls in those process windows. DTrace lacked privileges.
+In a separate temporary build, reuse the lifecycle allocator counters
+from the first post-warmup slot 0 writer entry through final buffer return.
+One mixed and one flood run counted no allocations, reallocations or frees
+in that window. Per-call attribution, pinned headroom and live-path
+acceptance remain open.
 
 #### Scheduler overrun recording
 
@@ -549,6 +646,11 @@ builds that omit the start and elapsed clock reads and time cutoff in
 `RoundState::run_phase`. Preserve timestamps, control deadlines, rotation, backlog
 handling and all FIFO checks. For the single-message variant set both count
 limits to 1. Production retains both bounds.
+
+For the historical slow-pair comparison, use the probe from `d314189` in
+both builds and set `STRAIT_TEST_NO_OVERRUNS=1` in the temporary count-only
+build to skip time-based overrun assertions. The current probe deliberately
+fails if the second slow update starts before control service.
 
 ```sh
 STRAIT_TEST_SLOW_PAIR=1 cargo test --locked --release --test pipeline_scheduling -- --ignored --nocapture

@@ -11,6 +11,8 @@ performance without evidence. Preserve the initial Binance Spot / USD-M scope.
 
 Before planning branches, staging, committing, amending, reorganizing history
 or preparing a PR, read and follow [the Git workflow](CONTRIBUTING.md).
+Track deferred work and latency optimizations in GitHub Issues and follow the
+[issue linking rules](CONTRIBUTING.md#deferred-work-and-issue-closure) when preparing PRs.
 
 ## Contract Routing
 
