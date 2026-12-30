@@ -403,17 +403,26 @@ mod tests {
 
     #[test]
     fn stop_during_control_prevents_the_next_depth_phase() {
-        let mut scheduler = Scheduler::new(TurnBudget::default(), |_, _, _| {});
-        for (stop_after, queued) in [(TICK, 0), (3 * TICK, 1)] {
-            let mut pipeline = setup(&[1]);
+        let budget = TurnBudget {
+            receive: PhaseBudget::new(8, 10 * TICK).unwrap(),
+            ..TurnBudget::default()
+        };
+        for (stop_after, queued) in [(TICK, 0), (6 * TICK, 4)] {
+            let mut scheduler = Scheduler::new(budget, |_, _, _| {});
+            let mut pipeline = setup(&[5, 1]);
             pipeline.writer.control_cost = TICK;
             let clock = Rc::clone(&pipeline.writer.clock);
-            // Writer control, reception and pre-drain writer control each take one tick.
+            // Stop at the first control or after four receives fill the FIFO and control runs again.
             let stop_at = clock.get() + stop_after;
             scheduler
                 .run_round(&mut pipeline, || clock.get() >= stop_at, || clock.get())
                 .unwrap();
             assert_eq!(pipeline.slots[0].queue().depth(), queued);
+            assert_eq!(
+                pipeline.writer.control_backlog.len(),
+                if queued == 0 { 1 } else { 2 }
+            );
+            assert_eq!(pipeline.slots[1].queue().depth(), 0);
             assert!(pipeline.writer.applied.is_empty());
         }
     }
