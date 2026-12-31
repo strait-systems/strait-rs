@@ -913,6 +913,75 @@ p99 for 2/1 varied from 0.17 to 12.31 ms, almost entirely before receipt.
 The 2/1 and 1/1 decoding rates overlapped. These results do not support
 adopting 2/1 or establish which policy minimizes live publication latency.
 
+### WebSocket transport
+
+Run the [single-attempt checks](../../tests/websocket.rs) and
+[loopback benchmark](../../benches/websocket.rs) with a local TCP listener.
+
+```sh
+cargo test --locked --test websocket
+cargo bench --locked --bench websocket -- --warm-up-time 1 --measurement-time 2 --sample-size 50 --noplot
+cargo build --locked --release --example spot_profile
+/usr/bin/time -l target/release/examples/spot_profile 2 websocket
+```
+
+The [generator](../../tests/support/websocket_load.rs) prebuilds one server
+write per burst. A synchronous thread sends, polls control and depth, parks
+on pending reads, checks order and length, and drops each owned payload.
+One Tokio driver thread supplies readiness. Each run uses one unencrypted
+loopback connection, 4 KiB frame and message limits and five-second deadlines.
+Setup, FIFO delivery, decoding and book work are excluded.
+
+First local baseline on the working tree based on `e20637a`, i5-8257U,
+8 GiB, Darwin 24.6 x86-64, rustc 1.97.1, unpinned release defaults.
+Two Criterion runs of the same build gave these point estimates per burst.
+The separate two-second allocation probe warmed up for 100 bursts per case.
+
+| Frames × payload bytes | Run 1 | Run 2 | Probe messages delivered | Allocated and freed bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 1 × 98 | 28.88 µs | 27.88 µs | 31,265 | 3,063,970 |
+| 8 × 2,098 | 40.42 µs | 38.22 µs | 227,056 | 476,363,488 |
+
+Process counters showed one allocation and free per message, no reallocations.
+The initial allowance covers one owned payload for the FIFO. Converting
+tungstenite bytes into a vector can copy shared storage. Copy volume and
+fragmented allocation costs remain unmeasured. Probe process totals including
+startup were 0.84 s user, 1.79 s system and 4.79 s elapsed. Local captures
+are under `artifacts/pipeline-websocket/`. No previous pipeline reader baseline
+exists. These closed-loop estimates exclude TLS and independent arrivals.
+Syscall breakdown, CPU headroom, stalled control writes, long-running resource
+bounds and integrated latency tails remain open for connection acceptance.
+
+#### WebSocket pipeline idle strategies
+
+Build with `cargo test --locked --release --test websocket --no-run` and set
+`probe` to the emitted executable. Run one strategy per process.
+
+```sh
+for idle in park poll 20 20 poll park; do
+  STRAIT_TEST_IDLE=$idle /usr/bin/time -p "$probe" --ignored --nocapture scheduled_websocket_arrivals
+done
+```
+
+On the same unpinned host with the probe added to `45d2c27`, one plaintext
+loopback sender scheduled 98-byte frames every 200 µs independently of
+delivery. The worker used the default turn budget and a two-item, 16 KiB FIFO.
+All six runs delivered 11,000 frames in order in 2.200–2.213 s. Percentiles
+exclude the first 1,000 frames. CPU includes sender, Tokio driver, worker,
+setup and reporting. Values follow run order within each strategy.
+
+| Strategy | Sender lateness p99.9 (µs) | Write start to receipt p99.9 (µs) | Receipt to writer p99.9 (µs) | Scheduled to writer p99.9 (µs) | Process CPU (s) |
+| --- | --- | --- | --- | --- | --- |
+| Park | 45,446 / 13,522 | 49,269 / 14,769 | 20 / 296 | 53,445 / 18,322 | 0.37 / 0.44 |
+| BusyPoll | 2,466 / 161 | 6,291 / 148 | 24 / 18 | 6,349 / 237 | 2.39 / 2.41 |
+| PollThenPark (20 µs) | 363 / 2,255 | 221 / 987 | 18 / 42 | 512 / 2,673 | 0.63 / 0.70 |
+
+Sender lateness varied substantially. Write-to-receipt includes the write,
+socket buffering, reactor scheduling and frame assembly. These runs cannot
+isolate wakeup cost or justify changing the default. Repeat with controlled
+CPU placement and scheduler tracing under [#22](https://github.com/strait-systems/strait-rs/issues/22).
+TLS, book publication and sustained overload remain outside this probe.
+
 ### WebSocket neighbor interference
 
 [pipeline_neighbors](../../tests/pipeline_neighbors.rs) checks per-stream order

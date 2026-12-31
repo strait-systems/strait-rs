@@ -123,8 +123,9 @@ planned paths. The offline Spot core uses generated `spot_stream` accessors for
 [snapshot responses](../../src/connector/binance/spot/snapshot.rs).
 `serde` and `serde_json` serialize [snapshot requests](../../src/connector/binance/spot/websocket.rs).
 
-Planned paths include Tokio, `tokio-tungstenite` and `futures-util` for transport,
-`reqwest` for USD-M REST snapshots and `tracing` for instrumentation.
+The [binary reader](connections.md#binary-websocket-reader) uses Tokio for I/O readiness,
+`tokio-tungstenite` for TLS and framing, and `futures-util` for direct stream and sink polls.
+Planned paths include `reqwest` for USD-M REST snapshots and `tracing` for instrumentation.
 `criterion` and `tracing-subscriber` are development dependencies. Measure
 configured paths as they land, including recovery contention for CPU and runtime
 resources and the effect on queueing and consumer delivery.

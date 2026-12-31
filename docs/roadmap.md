@@ -6,6 +6,8 @@ Binance Spot has an [offline protocol core](../tests/fixtures/binance/spot/READM
 and [offline benchmarks](engineering/testing.md#component-benchmarks).
 Runtime supports dedicated worker lifecycle and optional Linux CPU placement.
 The pipeline coordinates local depth FIFOs and reader lifecycles.
+A [binary WebSocket reader](engineering/connections.md#binary-websocket-reader)
+supports a single connection attempt with loopback tests.
 The [L2 book](../src/book/l2.rs) supports offline replay and
 [configurable depth checks](architecture.md#ordered-book-actions). USDⓈ-M is scaffolding.
 No live connector or integrated book has passed acceptance.
