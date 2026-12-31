@@ -356,6 +356,157 @@ cargo bench --locked --bench spot_sbe --bench book_actions -- --sample-size 30 -
 cargo bench --locked --bench book_actions -- --profile-time 5
 ```
 
+### L2 storage
+
+The [book](../../src/book/l2.rs) reserves two sorted vectors of 2,048 slots
+each by default. For N retained levels per side, best prices cost O(1), snapshot
+replacement O(N) and each in-range change O(log N) for search plus O(N) worst-case movement on insertion or
+deletion. Target zero heap operations during application, invalidation and
+reuse. The connector bounds input size.
+[Reference replay](../../tests/l2.rs) compares all retained levels and
+the configured view against independent price maps. Seed `0x51a7`
+alternates changes near the spread and across snapshot boundaries.
+The 10,000-level fixture checks a 100-level view before and after a
+128-level burst with wide integer units.
+
+Run the [resident workloads](../../benches/book_actions.rs) twice, then
+profile separately on macOS.
+
+```sh
+cargo test --locked --test l2
+cargo bench --locked --bench book_actions -- 'l2/' --sample-size 20 --warm-up-time 1 --measurement-time 1 --noplot
+cargo build --locked --release --example spot_profile
+/usr/bin/time -l target/release/examples/spot_profile 2 l2
+target/release/examples/spot_profile 4 l2 &
+probe_pid=$!
+sample "$probe_pid" 2 1 -file /private/tmp/strait-l2-sample.txt
+wait "$probe_pid"
+```
+
+Historical baseline for the retired all-known implementation on dev base `8a177d5`, macOS 15.7.7, i5-8257U x86_64,
+8 GiB, rustc 1.97.1, default optimized profiles, one unpinned thread.
+Power and background load were uncontrolled. Ranges span two Criterion
+point estimates in ns per batch. Cases were added in stages with the same
+settings. Some runs overlapped development builds or tests. There was no earlier
+storage baseline.
+
+| Levels per side | Replace both | Set 1 | Set 64 bids | Set 64 per side | Delete and restore best bid | Delete and restore deepest bid |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 156–157 | 16–24 | 599–626 | 1,458–1,537 | 36–45 | 67–70 |
+| 5,000 | 17,328–17,502 | 24 | 1,156–1,173 | 2,913–3,087 | 48–103 | 4,455–4,996 |
+
+Each deepest pair moves 319,936 B at 5,000 levels per side. Separate
+1 ms sampling found 1,572 of 1,600 samples in memmove. Isolating that pair
+on consecutive ticks took 4,495–4,791 ns with a sorted vector, 60 ns with
+a BTreeMap and 2.6–2.7 ns with a fixed price grid. These kernels omit book
+checks and best-price maintenance. The grid assumes a known dense price
+range and the tree may allocate as it grows. Keep the vector as a bounded
+baseline pending representative price distributions and churn rates.
+
+The allocation probe counted two reservations totaling 320,000 B and two
+matching frees at drop. It recorded zero allocations, reallocations or frees
+over 440,700 warmed deepest pairs in 2 s and 1,000 overflow/replacement
+cycles in 18.6 ms. Process totals were 1.98 s user, 0.01 s kernel and
+1,531,904 B peak RSS including fixtures. Storage uses normalized numeric
+fields and no direct I/O. No syscall breakdown, sustained headroom or
+end-to-end tails were measured. [#24](https://github.com/strait-systems/strait-rs/issues/24)
+tracks reference-host profiling with Spot decoding and writer integration.
+
+#### Configurable depth coverage
+
+The [storage cases](../architecture.md#ordered-book-actions) use a 50-level
+view with 64, 2,048 or 5,000 snapshot levels per side. The largest case
+raises the reservation to 5,000. The isolated kernels also use 5,000 levels.
+At 1,000 levels per side the coverage benchmark
+deletes and restores the best bid or submits an insert and delete below
+the snapshot floor. Both outside changes are filtered.
+
+```sh
+cargo bench --locked --bench book_actions -- 'coverage/' --sample-size 20 --warm-up-time 1 --measurement-time 1 --noplot
+```
+
+On x86_64 with rustc 1.97.1, two alternating runs per build on the
+`8a177d5` working tree compared the fixed 50-level view contract with
+the same defaults supplied by `BookConfig`. The coverage command above
+measures application only. Criterion point estimates per batch follow.
+
+| Workload | Fixed depth | Configurable depth |
+| --- | ---: | ---: |
+| Replace | 3.010–3.014 µs | 2.987–2.988 µs |
+| Inside pair | 48.43–48.49 ns | 45.59–45.72 ns |
+| Outside pair | 8.46–8.58 ns | 8.70–8.99 ns |
+
+The outside pair slowed slightly. These local runs exclude publication,
+view reads and integrated tails. The default probe reserved and released
+131,072 B and counted zero heap operations across 1,084,100 deepest pairs
+in 2 s and 1,000 overflow/replacement cycles.
+
+##### Borrowing views and applying updates at capacity
+
+Repeat twice on the same host with the settings above.
+
+```sh
+cargo bench --locked --bench book_actions -- 'l2/(top_levels/|5000/|2048/deep)' --sample-size 20 --warm-up-time 1 --measurement-time 1 --noplot
+```
+
+With the same base and toolchain, borrowing both slices from 1,000
+resident levels per side took the following time per call. The benchmark
+passes the book through a compiler barrier and returns the view to Criterion.
+It excludes iteration, copying and publication.
+
+| View depth | Run 1 (ns) | Run 2 (ns) |
+| ---: | ---: | ---: |
+| 1 | 1.68 | 1.63 |
+| 50 | 1.70 | 1.61 |
+| 100 | 1.83 | 1.61 |
+| 500 | 1.66 | 1.62 |
+
+At 5,000 levels per side, full book replacement took 18.28–22.63 µs.
+Deleting and restoring the deepest bid took 4.57–4.91 µs, compared with
+55–60 ns for the best bid. The unchanged 2,048-level deepest pair took
+1.82 µs before adding these cases and 1.76–2.03 µs afterward. Variation
+precludes a regression conclusion. These are local Criterion estimates.
+
+##### Historical comparisons
+
+Before depth became configurable, two alternating runs per build compared the working tree on
+`8a177d5` before and after removing the second policy. Both used the
+`coverage/top50` cases on x86_64 with rustc 1.97.1. Criterion
+point estimates per batch ranged as follows.
+
+| Workload | Original Top 50 | Single policy |
+| --- | ---: | ---: |
+| Replace | 3.00–3.03 µs | 3.05–3.13 µs |
+| Inside pair | 44.1–44.6 ns | 48.3–49.0 ns |
+| Outside pair | 8.98–8.99 ns | 8.44–8.47 ns |
+
+Inside pairs slowed on this host. Combining depth and spread checks
+through the view took 51.1–53.4 ns and was discarded. The single policy
+keeps one coverage contract. Verify the impact on representative batches
+with the writer under [#24](https://github.com/strait-systems/strait-rs/issues/24).
+The 2 s probe counted no heap operations for 1,200,000 deepest pairs or
+1,000 overflow/replacement cycles. Setup and drop each accounted for
+131,072 B across two buffers.
+
+Historical comparison on the same host and base. Across two runs overlapping other
+checks, outside pairs cost 766–1,080 ns for all known levels and 12–13 ns
+for Top 50. Inside pairs took 57–153 and 51–79 ns respectively. Overlapping
+ranges and build noise preclude an in-range speedup claim.
+
+At full depth the probe reserved and released 131,072 B in two buffers.
+It counted zero heap operations during 1,045,000 deepest pairs in 2 s and
+1,000 overflow/replacement cycles. Separate sampling found 1,493 of 1,563
+samples in memmove. Filtering leaves deep in-range movement costs intact.
+
+A local BTCUSDT Spot replay starting at update 106275127250 checked 886
+batches against an independent map, including both complete Top 50 prefixes.
+Median per-batch p99 over three launches fell from 33.44 µs for the prior
+all-known book to 29.27 µs with bounded coverage. Both received all 53,277
+changes. Each launch alternated order with 10 warm-up and 30 timed passes.
+This local capture spans 88.5 s of aligned updates. It measures application
+only and cannot establish long-run coverage, resync frequency or delivery
+latency. The synthetic workloads above are the portable fixtures.
+
 ### Local depth FIFO
 
 Run [pipeline_fifo](../../benches/pipeline_fifo.rs) four times for the initial

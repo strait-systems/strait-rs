@@ -257,7 +257,7 @@ batch in sequence order. Actions borrow bounded decoder storage until synchronou
 application completes. The book checks the catalog-local ID and both scales
 before mutation.
 
-Snapshots replace both sides, including empty sides. They require positive
+Snapshot actions describe both sides and may encode empty sides. They require positive
 quantities, strictly descending bids, strictly ascending asks and a best bid
 below the best ask when both exist. Reject invalid or oversized batches
 without exposing partial results.
@@ -265,6 +265,30 @@ without exposing partial results.
 Apply updates in input order on each side, including repeated prices. Positive
 quantities set absolute amounts, zero deletes a price if present, and omitted
 prices remain unchanged. Check the spread after the entire batch.
+
+The [L2 book](../src/book/l2.rs) fixes its view depth and storage limit at
+construction. `Book::new(instrument, scales, config)` validates
+`1 <= depth <= max_levels_per_side <= 5,000` before reserving both sides.
+The local ceiling bounds the requested storage to 10,000 levels per book.
+`BookConfig::default()` exposes 50 levels and reserves 2,048 per side.
+
+Request 1,000 best levels per side by default. Select a venue-supported
+snapshot size within the configured range. A contiguous best-first
+replacement must contain at least `depth` and at most `max_levels_per_side`
+levels on each side. Its last levels set an inclusive bid floor and ask
+ceiling. Keep bids at or above the floor and asks at or below the ceiling.
+Deleting a boundary level leaves its limit unchanged. Sequence and validate
+the entire input before applying this scope.
+
+If either side falls below `depth` after a complete batch, invalidate and
+resynchronize. The writer can borrow exactly `depth` best levels per side
+via `top_levels()` for publication. Storage coverage alone implies neither
+sequence validity nor freshness.
+
+Each side has a fixed limit at every step. A later deletion cannot rescue
+an earlier overflow. Any application error or explicit writer invalidation
+discards both sides and their coverage. Recovery requires another snapshot.
+There is no proactive refresh or eviction of retained prices.
 
 Bind validated snapshots and updates in constant time without rescanning or
 copying levels. Target zero heap operations during action construction and drop.

@@ -181,5 +181,165 @@ fn measure_views(c: &mut Criterion) -> Result<(), Box<dyn std::error::Error>> {
     measure("mixed_4096", &latest, now + Duration::from_millis(3));
     Ok(())
 }
-criterion_group!(benches, batches, views);
+
+/// Time synchronous application on resident normalized data. Each churn
+/// pair restores its price so every iteration includes both shifts.
+fn storage(criterion: &mut Criterion) {
+    use strait::book::l2::{Book, BookConfig};
+    let (_catalog, instrument, scales) = context();
+    for snapshot_levels in [64, 2048, 5000] {
+        let bids: Vec<_> = (0..snapshot_levels)
+            .map(|offset| level(6500000 - offset, 1, scales))
+            .collect();
+        let asks: Vec<_> = (0..snapshot_levels)
+            .map(|offset| level(6500100 + offset, 1, scales))
+            .collect();
+        let snapshot = BookAction::snapshot(
+            instrument,
+            ValidatedSnapshot::new(scales, &bids, &asks).unwrap(),
+        );
+        let defaults = BookConfig::default();
+        let config = BookConfig {
+            max_levels_per_side: defaults.max_levels_per_side.max(bids.len()),
+            ..defaults
+        };
+        let mut book = Book::new(instrument, scales, config).unwrap();
+        book.apply(snapshot).unwrap();
+        let mut measure = |name: &str, action: BookAction<'_>| {
+            criterion.bench_function(&format!("l2/{snapshot_levels}/{name}"), |bench| {
+                bench.iter(|| {
+                    book.apply(black_box(action)).unwrap();
+                    black_box(&book);
+                });
+            });
+        };
+        measure("replace", snapshot);
+        for (name, price) in [("best", 6500000), ("deep", 6500001 - snapshot_levels)] {
+            let pair = [level(price, 0, scales), level(price, 1, scales)];
+            measure(name, BookAction::update(instrument, scales, &pair, &[]));
+        }
+        let updates: Vec<_> = (0..64)
+            .map(|offset| level(6500000 - offset, 2, scales))
+            .collect();
+        measure(
+            "set_1",
+            BookAction::update(instrument, scales, &updates[..1], &[]),
+        );
+        measure(
+            "set_64",
+            BookAction::update(instrument, scales, &updates, &[]),
+        );
+        let ask_updates: Vec<_> = (0..64)
+            .map(|offset| level(6500100 + offset, 2, scales))
+            .collect();
+        measure(
+            "set_128",
+            BookAction::update(instrument, scales, &updates, &ask_updates),
+        );
+    }
+}
+
+/// Isolate deletion and reinsertion at the deepest bid on a dense tick grid.
+/// These kernels omit context, spread, best-price and recovery checks.
+fn deep_churn(criterion: &mut Criterion) {
+    use std::collections::BTreeMap;
+    let (_catalog, _, scales) = context();
+    let mut sorted: Vec<_> = (6495001..=6500000)
+        .map(|price| level(price, 1, scales))
+        .collect();
+    let deepest = sorted[0];
+    let floor = deepest.price.units();
+    let mut tree: BTreeMap<_, _> = sorted
+        .iter()
+        .map(|level| (level.price.units(), level.quantity))
+        .collect();
+    let mut grid: Vec<_> = sorted.iter().map(|level| Some(level.quantity)).collect();
+    criterion.bench_function("l2/kernel/sorted", |bench| {
+        bench.iter(|| {
+            let price = black_box(floor);
+            sorted.remove(
+                sorted
+                    .binary_search_by_key(&price, |level| level.price.units())
+                    .unwrap(),
+            );
+            black_box(&sorted);
+            let position = sorted
+                .binary_search_by_key(&price, |level| level.price.units())
+                .unwrap_err();
+            sorted.insert(position, deepest);
+            black_box(&sorted);
+        })
+    });
+    criterion.bench_function("l2/kernel/tree", |bench| {
+        bench.iter(|| {
+            let price = black_box(floor);
+            tree.remove(&price);
+            black_box(&tree);
+            tree.insert(price, deepest.quantity);
+            black_box(&tree);
+        })
+    });
+    criterion.bench_function("l2/kernel/grid", |bench| {
+        bench.iter(|| {
+            let index = usize::try_from(black_box(floor) - floor).unwrap();
+            grid[index] = None;
+            black_box(&grid);
+            grid[index] = Some(deepest.quantity);
+            black_box(&grid);
+        })
+    });
+}
+
+/// Measure view borrowing and update coverage on the same 1,000-level snapshot.
+fn coverage(criterion: &mut Criterion) {
+    use strait::book::l2::{Book, BookConfig};
+    let (_catalog, instrument, scales) = context();
+    let at = |price, quantity| level(price, quantity, scales);
+    let bids: Vec<_> = (0..1000).map(|offset| at(6500000 - offset, 1)).collect();
+    let asks: Vec<_> = (0..1000).map(|offset| at(6500100 + offset, 1)).collect();
+    let snapshot = BookAction::snapshot(
+        instrument,
+        ValidatedSnapshot::new(scales, &bids, &asks).unwrap(),
+    );
+    for view_depth in [1, 50, 100, 500] {
+        let config = BookConfig {
+            depth: view_depth,
+            ..BookConfig::default()
+        };
+        let mut book = Book::new(instrument, scales, config).unwrap();
+        book.apply(snapshot).unwrap();
+        let view = book.top_levels().unwrap();
+        assert_eq!(
+            (view.bids().len(), view.asks().len()),
+            (view_depth, view_depth)
+        );
+        criterion.bench_function(&format!("l2/top_levels/{view_depth}"), |bench| {
+            bench.iter(|| black_box(&book).top_levels().unwrap());
+        });
+    }
+    let inside = [at(6500000, 0), at(6500000, 1)];
+    let outside = [at(6499000, 1), at(6499000, 0)];
+    let mut book = Book::new(instrument, scales, BookConfig::default()).unwrap();
+    book.apply(snapshot).unwrap();
+    for (case, action) in [
+        ("replace", snapshot),
+        (
+            "inside",
+            BookAction::update(instrument, scales, &inside, &[]),
+        ),
+        (
+            "outside",
+            BookAction::update(instrument, scales, &outside, &[]),
+        ),
+    ] {
+        criterion.bench_function(&format!("coverage/default/{case}"), |bench| {
+            bench.iter(|| {
+                book.apply(black_box(action)).unwrap();
+                black_box(&book);
+            });
+        });
+    }
+}
+
+criterion_group!(benches, batches, views, storage, deep_churn, coverage);
 criterion_main!(benches);

@@ -4,7 +4,8 @@ use super::{InstrumentId, Level, Scales, ValidatedSnapshot};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BookActionKind {
-    /// Replace both sides completely. An empty side clears that side.
+    /// Replace both sides completely. A snapshot may encode empty sides.
+    /// The receiving book enforces its configured minimum depth.
     Replace,
     /// Set absolute quantities in input order. Zero removes the price, even
     /// if already absent. Unmentioned prices retain their previous quantity.
