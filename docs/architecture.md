@@ -448,7 +448,15 @@ and the [offline measurements](engineering/testing.md#pipeline-scheduling-probe)
 Readers and the writer report [Control](../src/connector/pipeline.rs) results
 outside the FIFO. Arm wakeups and recheck readiness before reporting idle.
 The loop combines progress and deadlines across all slots and the writer.
-After an idle round, the worker parks until a wakeup or the earliest deadline.
+By default an idle round parks until a wakeup or the earliest deadline.
+Set `Pipeline::with_idle_strategy` before any run entry point to opt into
+experimental polling. `BusyPoll` keeps running full rounds. `PollThenPark`
+does so for one budget per consecutive idle period, checked between rounds.
+Only progress resets the budget. Zero duration selects parking. Both modes
+retain stop checks, control deadlines and wakeup registration. Budget up to
+one logical CPU per busy-polling worker and verify power, headroom, overload and
+tail latency under the [CPU contract](engineering/guidelines.md#cpu-work-and-scheduling)
+before deployment.
 
 On first loss the FIFO blocks delivery, the writer invalidates dependent books
 and the reader stops that generation. The slot keeps polling control for

@@ -8,7 +8,7 @@ mod reader;
 mod slot;
 mod writer;
 
-pub use execution::{Phase, PhaseBudget, TurnBudget};
+pub use execution::{IdleStrategy, Phase, PhaseBudget, TurnBudget};
 pub use reader::{DepthMessage, Reader, ReaderEvent};
 use slot::ReaderSlot;
 pub use writer::Writer;
@@ -56,6 +56,7 @@ pub enum SetupError {
 pub struct Pipeline<R, W> {
     slots: Vec<ReaderSlot<R>>,
     writer: W,
+    idle_strategy: IdleStrategy,
 }
 
 impl<R, W> Pipeline<R, W> {
@@ -90,7 +91,18 @@ impl<R, W> Pipeline<R, W> {
         for (slot_index, (config, reader)) in readers.into_iter().enumerate() {
             slots.push(ReaderSlot::reserve(slot_index, config, reader)?);
         }
-        Ok(Self { slots, writer })
+        Ok(Self {
+            slots,
+            writer,
+            idle_strategy: IdleStrategy::default(),
+        })
+    }
+
+    /// Choose how every run entry point waits after an idle round. Defaults to parking.
+    #[must_use]
+    pub fn with_idle_strategy(mut self, strategy: IdleStrategy) -> Self {
+        self.idle_strategy = strategy;
+        self
     }
 
     /// Inspect admitted queues in slot order without replacing their shares.

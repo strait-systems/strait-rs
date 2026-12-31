@@ -7,8 +7,8 @@ use std::{
 };
 use strait::{
     connector::pipeline::{
-        Control, DepthMessage, Phase, PhaseBudget, Pipeline, Reader, ReaderEvent, TurnBudget,
-        Writer,
+        Control, DepthMessage, IdleStrategy, Phase, PhaseBudget, Pipeline, Reader, ReaderEvent,
+        TurnBudget, Writer,
         queue::{DepthInput, Limits, Loss, ReaderConfig, ReaderQueue, Source},
     },
     market_data::QueueEvidence,
@@ -192,6 +192,16 @@ fn scheduled_bursts() {
 
 /// A zero burst keeps an idle reader in the rotation without scheduling arrivals.
 fn run_bursts<const N: usize>(bursts: [usize; N]) {
+    let strategy = match std::env::var("STRAIT_TEST_IDLE").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("park") => IdleStrategy::Park,
+        Ok("poll" | "spin") => IdleStrategy::BusyPoll,
+        Ok(micros) => IdleStrategy::PollThenPark {
+            idle_poll_duration: Duration::from_micros(
+                micros.parse().expect("expected park, poll or microseconds"),
+            ),
+        },
+        Err(error) => panic!("{error}"),
+    };
     let simulate_slow_pair = std::env::var_os("STRAIT_TEST_SLOW_PAIR").is_some();
     let record_overruns = std::env::var_os("STRAIT_TEST_NO_OVERRUNS").is_none();
     let (done, results) = sync_channel(1);
@@ -254,7 +264,8 @@ fn run_bursts<const N: usize>(bursts: [usize; N]) {
             readers,
             writer,
         )
-        .unwrap();
+        .unwrap()
+        .with_idle_strategy(strategy);
         let mut budget = TurnBudget::default();
         if let Ok(value) = std::env::var("STRAIT_TEST_BATCH") {
             let phase =
@@ -303,7 +314,7 @@ fn run_bursts<const N: usize>(bursts: [usize; N]) {
     let delivered = TICKS * bursts.iter().sum::<usize>();
     let offered_window = PERIOD * TICKS as u32;
     println!(
-        "whole run delivered={delivered} elapsed={elapsed:?} offered_msg_s={:.0} delivered_msg_s={:.0}",
+        "idle={strategy:?} whole run delivered={delivered} elapsed={elapsed:?} offered_msg_s={:.0} delivered_msg_s={:.0}",
         delivered as f64 / offered_window.as_secs_f64(),
         delivered as f64 / elapsed.as_secs_f64(),
     );
