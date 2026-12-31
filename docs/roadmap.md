@@ -5,11 +5,13 @@
 Binance Spot has an [offline protocol core](../tests/fixtures/binance/spot/README.md#offline-protocol)
 and [offline benchmarks](engineering/testing.md#component-benchmarks).
 Runtime supports dedicated worker lifecycle and optional Linux CPU placement.
-The pipeline coordinates local depth FIFOs and reader lifecycles. L2 storage and USDⓈ-M are scaffolding.
+The pipeline coordinates local depth FIFOs and reader lifecycles.
+The [L2 book](../src/book/l2.rs) supports offline replay and
+[configurable depth checks](architecture.md#ordered-book-actions). USDⓈ-M is scaffolding.
 No live connector or integrated book has passed acceptance.
 
 **Next work** is to compare pinned and unpinned scheduling on Linux and
-build the [L2 book](#phase-3--l2-book).
+develop [exchange connectors](#phase-4--exchange-connectors).
 
 ## Development principles
 
@@ -85,11 +87,12 @@ application from the affected cycle.
 
 **Goal** · Build an exchange-independent L2 engine testable without sockets.
 
-- [ ] Implement bounded snapshot replacement, absolute updates, deletion and best bid/ask.
-- [ ] Replay ordered batches against an [independent reference book](engineering/testing.md#independent-correctness-reference).
+- [x] Implement bounded snapshot replacement, absolute updates, deletion and best bid/ask.
+- [x] [Replay ordered batches](../tests/l2.rs) against an [independent reference book](engineering/testing.md#independent-correctness-reference).
 
 **Acceptance** · Compare all retained levels and best prices after each action.
-Test precision, ordering, empty sides and capacity failures. Profile large
+Test precision, ordering, rejection of shallow or empty sides and capacity failures. See the
+[storage baseline](engineering/testing.md#l2-storage). Profile large
 Spot batches once the writer integrates the book. [#24](https://github.com/strait-systems/strait-rs/issues/24)
 
 ## Phase 4 — Exchange Connectors

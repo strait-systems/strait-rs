@@ -6,7 +6,7 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use strait::connector::binance::spot::sbe::{DecodeLimits, Decoder, Scales};
-use strait::market_data::Scale;
+use strait::market_data::{InstrumentCatalog, InstrumentId, Scale};
 
 struct CountingAllocator;
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -90,6 +90,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(2).as_deref() == Some("fifo") {
         return profile_fifo(duration);
     }
+    if std::env::args().nth(2).as_deref() == Some("l2") {
+        return profile_l2(duration);
+    }
     if std::env::args().nth(2).as_deref() == Some("views") {
         return profile_views(duration);
     }
@@ -164,29 +167,98 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn profile_views(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
-    use strait::market_data::{
-        CycleToken, Freshness, FreshnessLimits, Instrument, InstrumentCatalog, InstrumentKey,
-        Precision, Product, QuantityUnit, QueueEvidence, Validity, Venue, ViewMetadata,
-        ViewVersions,
+/// Register the same normalized Spot instrument for storage and view probes.
+fn spot_instrument(
+    catalog: &mut InstrumentCatalog<'static>,
+) -> Result<(InstrumentId, Scales), Box<dyn std::error::Error>> {
+    use strait::market_data::{Instrument, InstrumentKey, Precision, Product, QuantityUnit, Venue};
+    let scales = Scales {
+        price: Scale::new(2)?,
+        quantity: Scale::new(3)?,
     };
-    let mut catalog = InstrumentCatalog::new(1);
     let instrument = catalog.register(Instrument {
         key: InstrumentKey {
             venue: Venue::Binance,
             product: Product::Spot,
             symbol: "BTCUSDT",
         },
-        precision: Precision::new(
-            Scales {
-                price: Scale::new(2)?,
-                quantity: Scale::new(3)?,
-            },
-            (1, -2),
-            (1, -3),
-        )?,
+        precision: Precision::new(scales, (1, -2), (1, -3))?,
         quantity_unit: QuantityUnit::BaseAsset,
     })?;
+    Ok((instrument, scales))
+}
+
+/// Count setup, repeated deep churn, overflow recovery and reclamation separately.
+fn profile_l2(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
+    use strait::book::l2::{Book, BookConfig, BookError};
+    use strait::market_data::{
+        BookAction, Level, NumericError, Price, Quantity, ValidatedSnapshot,
+    };
+    let mut catalog = InstrumentCatalog::new(1);
+    let (instrument, scales) = spot_instrument(&mut catalog)?;
+    let level = |price, quantity| -> Result<Level, NumericError> {
+        Ok(Level {
+            price: Price::from_sbe(price, -2, scales.price)?,
+            quantity: Quantity::from_sbe(quantity, -3, scales.quantity)?,
+        })
+    };
+    let config = BookConfig::default();
+    let capacity = i64::try_from(config.max_levels_per_side)?;
+    let bids = (0..capacity)
+        .map(|offset| level(6500000 - offset, 1))
+        .collect::<Result<Vec<_>, _>>()?;
+    let asks = (0..capacity)
+        .map(|offset| level(6500100 + offset, 1))
+        .collect::<Result<Vec<_>, _>>()?;
+    let snapshot = BookAction::snapshot(instrument, ValidatedSnapshot::new(scales, &bids, &asks)?);
+    let pair = [level(6500001 - capacity, 0)?, level(6500001 - capacity, 1)?];
+    let churn = BookAction::update(instrument, scales, &pair, &[]);
+    let extra = [level(6500001, 1)?];
+    let overflow = BookAction::update(instrument, scales, &extra, &[]);
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let setup = Instant::now();
+    let mut book = Book::new(instrument, scales, config)?;
+    report("l2_setup", 1, setup.elapsed());
+    book.apply(snapshot)?;
+    book.apply(churn)?;
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let start = Instant::now();
+    let mut count = 0;
+    while start.elapsed() < duration {
+        for _ in 0..100 {
+            book.apply(black_box(churn))?;
+            black_box(&book);
+        }
+        count += 100;
+    }
+    report("l2_deep", count, start.elapsed());
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let recovery = Instant::now();
+    for _ in 0..1000 {
+        if book.apply(black_box(overflow)) != Err(BookError::Capacity) {
+            return Err("expected full side".into());
+        }
+        book.apply(black_box(snapshot))?;
+        black_box(&book);
+    }
+    report("l2_overflow_replace", 1000, recovery.elapsed());
+    reset();
+    ENABLED.store(true, Ordering::Relaxed);
+    let cleanup = Instant::now();
+    drop(book);
+    report("l2_drop", 1, cleanup.elapsed());
+    Ok(())
+}
+
+fn profile_views(duration: Duration) -> Result<(), Box<dyn std::error::Error>> {
+    use strait::market_data::{
+        CycleToken, Freshness, FreshnessLimits, QueueEvidence, Validity, ViewMetadata, ViewVersions,
+    };
+    let mut catalog = InstrumentCatalog::new(1);
+    let (instrument, _) = spot_instrument(&mut catalog)?;
     let mut versions = ViewVersions::new(
         instrument,
         FreshnessLimits {

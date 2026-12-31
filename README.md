@@ -3,8 +3,9 @@
 **Low-latency CEX market data connectivity and local order books in Rust.**
 
 > **Status:** Early development. Spot SBE depth/snapshot decoding and a pure sequence
-> gate are implemented with offline fixtures. Network sessions, recovery orchestration,
-> and local books are not implemented; APIs are unstable.
+> gate are implemented with offline fixtures. The [L2 book](src/book/l2.rs) is tested
+> independently. Network sessions, recovery orchestration and writer integration
+> remain planned. APIs are unstable.
 
 Strait is an open-source Rust project focused on public market data: exchange feeds, snapshot/update synchronization,
 sequence validation, local L2 books, and recovery. **Low latency is a core design
@@ -18,7 +19,7 @@ costs, queueing, task handoffs, and publication are part of the latency budget. 
 mutation model. High-frequency production use is the acceptance target, not a
 claim about the current implementation.
 Numerical targets will be set from reproducible baselines on documented hardware.
-Local microbenchmarks cover Spot SBE decoding, book actions and view metadata.
+Local microbenchmarks cover Spot SBE decoding, book actions, L2 storage and view metadata.
 See [latency requirements](docs/engineering/latency.md).
 
 ## High-frequency & Low-latency Design
