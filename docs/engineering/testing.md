@@ -685,14 +685,32 @@ resource counters and publication timing before acceptance.
 #### Synthetic reader load
 
 Run the release probe above with each environment setting below. The mixed
-case adds an idle reader to the default load. Flood offers 32 large messages
-per reader every tick. Each reader must be polled and each stream must drain
-in order. The probe tags each payload with its sequence and the interval
+case adds an idle reader to the default load. With `STRAIT_TEST_LOAD=retired`,
+that reader disconnects on its first control poll and must receive no depth
+polls. Flood offers 32 large messages per reader every tick. Each active
+reader must be polled and each stream must drain in order. The probe tags
+each payload with its sequence and the interval
 since the preceding depth poll. It reports gaps ending in delivery separately
 when the input was already due at the preceding poll and when it arrived
 later. Gaps ending in empty polls are excluded. At writer entry, depth and
 retained bytes exclude the dequeued input. Oldest age samples only nonempty
 queues. Sample storage is reserved before the run.
+
+On the unpinned i5-8257U above, compare the working idle-strategy build on
+`e20637a` before and after skipping blocked phases. Use the same probe with
+default Park, `STRAIT_TEST_LOAD=retired` and `mixed`, alternating release
+binaries A/B, B/A, A/B under `/usr/bin/time -p`. All 12 runs drained 363,000
+inputs in order at about 330k/s. Retired-slot receive overruns fell from
+2/3/1 to zero because that phase no longer starts.
+
+| Third slot | Light scheduled p99.9 range (µs), before → after | Process CPU range (s), before → after |
+| --- | --- | --- |
+| Retired | 290–45,842 → 225–864 | 0.39–0.46 → 0.34–0.39 |
+| Live idle | 183–33,232 → 501–12,333 | 0.36–0.45 → 0.35–0.44 |
+
+Live idle tails rose in two of three pairs. Variability precludes a latency
+claim pending the [pinned comparison](https://github.com/strait-systems/strait-rs/issues/22).
+The full FIFO timing check uses a simulated clock, not a throughput workload.
 
 Single unpinned runs on x86-64 macOS (Darwin 24.6, rustc 1.97.1, release,
 `d314189` with the probe changes). Values are p99.9 µs by active slot,

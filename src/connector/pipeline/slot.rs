@@ -75,24 +75,46 @@ impl<R: Reader> ReaderSlot<R> {
         Ok(Control::Ready(()))
     }
 
-    /// Poll at most one message when capacity permits. A consumed message counts
-    /// as progress even if it was stale or caused the active source to retire.
-    pub(super) fn receive_depth<W: Writer<Error = R::Error>>(
+    /// Admit the first read before starting the phase clock. The exclusive borrow
+    /// keeps that decision valid until the first poll. Recheck after each input.
+    pub(super) fn receive_steps<W: Writer<Error = R::Error>>(
+        &mut self,
+        writer: &mut W,
+    ) -> Option<impl FnMut() -> Result<bool, R::Error>> {
+        if !self.queue.can_receive() {
+            return None;
+        }
+        let mut first = true;
+        Some(move || {
+            if !first && !self.queue.can_receive() {
+                return Ok(false);
+            }
+            first = false;
+            self.poll_and_enqueue(writer)
+        })
+    }
+
+    /// Poll once after admission and retire the source on delivery loss.
+    /// Any consumed message counts as progress, including ignored or lost inputs.
+    fn poll_and_enqueue<W: Writer<Error = R::Error>>(
         &mut self,
         writer: &mut W,
     ) -> Result<bool, R::Error> {
-        if self.queue.can_receive()
-            && let Some(message) = self.reader.poll_depth(self.queue.source())?
+        let Some(message) = self.reader.poll_depth(self.queue.source())? else {
+            return Ok(false);
+        };
+        if let ReceiveOutcome::Lost(loss) =
+            self.queue
+                .receive(message.source, message.received_at, message.payload)
         {
-            if let ReceiveOutcome::Lost(loss) =
-                self.queue
-                    .receive(message.source, message.received_at, message.payload)
-            {
-                self.retire_source(writer, loss)?;
-            }
-            return Ok(true);
+            self.retire_source(writer, loss)?;
         }
-        Ok(false)
+        Ok(true)
+    }
+
+    /// Retired generations can retain queued inputs but cannot deliver them.
+    pub(super) fn can_process(&self) -> bool {
+        self.queue.depth() > 0 && !self.generation_stopped
     }
 
     /// Deliver the oldest input to the writer. Return false if the FIFO is empty

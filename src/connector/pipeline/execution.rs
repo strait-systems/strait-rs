@@ -251,8 +251,10 @@ impl<Recorder: FnMut(Source, Phase, Duration)> Scheduler<Recorder> {
             if slot.queue().depth() > 0 {
                 receive.messages = 1;
             }
-            let received =
-                round.run_phase(receive, &stopped, &now, || slot.receive_depth(writer))?;
+            let received = match slot.receive_steps(writer) {
+                Some(step) => round.run_phase(receive, &stopped, &now, step)?,
+                None => PhaseResult::default(),
+            };
             if let Some(excess) = received.overrun {
                 (self.record_overrun)(slot.queue().source(), Phase::Receive, excess);
             }
@@ -266,7 +268,7 @@ impl<Recorder: FnMut(Source, Phase, Duration)> Scheduler<Recorder> {
             // A disconnect queued during reception must win over draining a full FIFO.
             round.record_control_result(slot.poll_control(writer)?);
             round.record_control_result(writer.poll_control(slot.queue())?);
-            if slot.queue().depth() == 0 {
+            if !slot.can_process() {
                 continue;
             }
             if stopped() {
@@ -555,6 +557,45 @@ mod tests {
             assert_eq!(pipeline.slots[1].queue().depth(), 0);
             assert!(pipeline.writer.applied.is_empty());
         }
+    }
+
+    #[test]
+    fn full_fifo_skips_receive_timing_but_still_drains_after_control() {
+        let mut pipeline = setup(&[5]);
+        let clock = Rc::clone(&pipeline.writer.clock);
+        let mut scheduler = Scheduler::new(
+            TurnBudget {
+                receive: PhaseBudget::new(4, 10 * TICK).unwrap(),
+                process: PhaseBudget::new(1, 10 * TICK).unwrap(),
+            },
+            |_, _, _| unreachable!(),
+        );
+        // End the first round with a full FIFO before processing starts.
+        let filled_at = clock.get() + 4 * TICK;
+        scheduler
+            .run_round(&mut pipeline, || clock.get() >= filled_at, || clock.get())
+            .unwrap();
+        assert!(!pipeline.slots[0].queue().can_receive());
+
+        let reads = Cell::new(0);
+        pipeline.writer.control_backlog.clear();
+        scheduler
+            .run_round(
+                &mut pipeline,
+                || false,
+                || {
+                    reads.set(reads.get() + 1);
+                    clock.get()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            reads.get(),
+            2,
+            "only the process phase should read the clock"
+        );
+        assert_eq!(pipeline.writer.control_backlog.len(), 2);
+        assert_eq!(pipeline.writer.applied, [(0, 1)]);
     }
 
     #[test]

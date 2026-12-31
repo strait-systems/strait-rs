@@ -436,7 +436,10 @@ and its FIFO. Only that FIFO's installed source can deliver depth.
 The [scheduler](../src/connector/pipeline/execution.rs) starts in configuration
 order and moves the previous last slot to the front of the next visit order.
 Slot identities stay fixed. Each visit polls control even for full or retired
-readers, then runs independently bounded receive and processing phases.
+readers. Receive and processing phases have independent budgets. Start
+receive timing only when the FIFO has capacity and its source is active.
+Full live FIFOs can drain. Retired FIFOs keep old inputs until replacement
+discards them and skip both phase timers.
 Check control again before draining. When a previous turn left a backlog,
 limit reception to one message to leave processing capacity for catch-up.
 Use `Pipeline::into_run_with_budget` to configure both phases. To also record
