@@ -6,7 +6,8 @@ use std::{
 };
 use strait::{
     connector::pipeline::{
-        Control, DepthMessage, PhaseBudget, Pipeline, Reader, ReaderEvent, TurnBudget, Writer,
+        Control, DepthMessage, IdleStrategy, PhaseBudget, Pipeline, Reader, ReaderEvent,
+        TurnBudget, Writer,
         queue::{DepthInput, Limits, Loss, ReaderConfig, ReaderQueue, Source},
     },
     runtime::{Startup, Worker, WorkerExit},
@@ -142,6 +143,15 @@ fn start(
     peer: impl Into<VecDeque<Step>>,
     invalidation_result: Result<(), &'static str>,
 ) -> (Worker<&'static str>, Receiver<Event>) {
+    start_with_strategy(first, peer, invalidation_result, IdleStrategy::default())
+}
+
+fn start_with_strategy(
+    first: impl Into<VecDeque<Step>>,
+    peer: impl Into<VecDeque<Step>>,
+    invalidation_result: Result<(), &'static str>,
+    strategy: IdleStrategy,
+) -> (Worker<&'static str>, Receiver<Event>) {
     let (events, receiver) = sync_channel(24);
     let scripts = [first.into(), peer.into()];
     let worker = Worker::spawn(move |_| {
@@ -176,7 +186,8 @@ fn start(
             readers,
             log,
         )
-        .unwrap();
+        .unwrap()
+        .with_idle_strategy(strategy);
         // Keep scripted event ordering independent of short OS preemptions.
         let phase = PhaseBudget::new(2, TIMEOUT).unwrap();
         let budget = TurnBudget {
@@ -342,7 +353,45 @@ fn reader_or_writer_failure_stops_before_processing_peer_input() {
 }
 
 #[test]
+fn idle_polling_continues_without_a_wakeup_or_near_deadline() {
+    for strategy in [
+        IdleStrategy::BusyPoll,
+        IdleStrategy::PollThenPark {
+            idle_poll_duration: TIMEOUT,
+        },
+    ] {
+        // Only one slot emits events. Its first deadline is beyond the test timeout.
+        let (worker, receiver) =
+            start_with_strategy([Step::Idle, Step::Idle], [], Ok(()), strategy);
+        let first = receiver.recv_timeout(TIMEOUT);
+        let second = receiver.recv_timeout(TIMEOUT);
+        let exit = worker
+            .shutdown()
+            .unwrap()
+            .wait_until(Instant::now() + TIMEOUT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(exit, WorkerExit::Finished(Ok(())));
+        assert_eq!(first, Ok(Event::Idle));
+        assert_eq!(second, Ok(Event::Idle), "{strategy:?}");
+    }
+}
+
+#[test]
 fn writer_deadline_wakes_an_idle_pipeline_before_the_reader_deadline() {
+    for strategy in [
+        IdleStrategy::Park,
+        IdleStrategy::BusyPoll,
+        IdleStrategy::PollThenPark {
+            idle_poll_duration: Duration::from_micros(20),
+        },
+    ] {
+        check_writer_deadline(strategy);
+    }
+}
+
+/// Verify deadline service without depth arrivals and shutdown during idle polling.
+fn check_writer_deadline(strategy: IdleStrategy) {
     /// Requests a writer wakeup while the reader is idle and signals when the deadline fires.
     struct Timer {
         deadline: Instant,
@@ -404,6 +453,7 @@ fn writer_deadline_wakes_an_idle_pipeline_before_the_reader_deadline() {
         };
         Ok(Pipeline::new(limits, vec![(config, reader)], writer)
             .unwrap()
+            .with_idle_strategy(strategy)
             .into_run())
     })
     .unwrap();

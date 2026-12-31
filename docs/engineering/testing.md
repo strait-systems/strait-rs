@@ -614,10 +614,45 @@ cargo test --locked --release --test pipeline_scheduling -- --ignored --nocaptur
 STRAIT_TEST_BATCH=4 cargo test --locked --release --test pipeline_scheduling -- --ignored --nocapture
 ```
 
+Set `STRAIT_TEST_IDLE` to `park` (default), `poll` (also accepts `spin`), or an idle polling duration in
+microseconds (e.g. `20` for `PollThenPark`). Compare scheduled arrival to writer
+entry alongside CPU time, since receipt timestamps exclude idle wakeup delay.
+
 The default turn allows two messages and 50 µs independently per phase.
 Set `STRAIT_TEST_BATCH` for both counts and `STRAIT_TEST_PROCESS` to override
 the processing count alone. Neither disables timing in the repository build.
 Repeat each comparison on an idle reference runner before tuning.
+
+With the default two-source load on an unpinned i5-8257U (8 GiB, macOS
+15.7.7, rustc 1.97.1, release), run the saved test binaries under
+`/usr/bin/time -p` with `--ignored --nocapture` in table order, then reverse.
+All runs drained 363,000 messages in order including warmup. CPU seconds
+include setup and reporting. Tails varied too widely to select the idle polling budget.
+
+| Initial idle strategy on e20637a | Light source scheduled p99.9 (µs), two runs | Process user + system CPU (s) |
+| --- | --- | --- |
+| Unmodified e20637a | 20,223 / 129 | 0.34 / 0.40 |
+| Park | 127 / 154 | 0.44 / 0.42 |
+| BusyPoll | 5,670 / 43 | 1.11 / 1.14 |
+| PollThenPark (20 µs) | 1,401 / 1,860 | 0.59 / 0.54 |
+
+The first BusyPoll run sustained only 312,402 of 330,000 offered messages/s
+over the drain interval. Keep Park as default pending [reference measurements](https://github.com/strait-systems/strait-rs/issues/22)
+including isolated idle CPU, power, scheduler and syscall profiles.
+
+After consolidating wait decisions, alternate the initial and revised
+binaries A/B then B/A per strategy with the same workload. Repeat A/B, B/A,
+A/B for the 20 µs case. Each run delivered all 363,000 messages in order.
+
+| Strategy | Initial → revised light scheduled p99.9 range (µs) | Initial → revised CPU range (s) |
+| --- | --- | --- |
+| Park | 207–21,377 → 119–29,762 | 0.33–0.41 → 0.30–0.44 |
+| BusyPoll | 44–53 → 37–44 | 1.12–1.14 → 1.13–1.15 |
+| PollThenPark (20 µs) | 132–190 → 128–80,898 | 0.50–0.61 → 0.44–0.63 |
+
+Hybrid p99.9 increased in four of five pairs. The worst run included a
+52 ms processing overrun. The cause remains unresolved. Recheck with
+scheduler tracing on the pinned runner before recommending busy polling.
 
 Compared the uncommitted lifecycle loop on `33f778c` with the default
 scheduler on the same unpinned i5-8257U, macOS 15.7.7, rustc 1.97.1,
@@ -650,14 +685,32 @@ resource counters and publication timing before acceptance.
 #### Synthetic reader load
 
 Run the release probe above with each environment setting below. The mixed
-case adds an idle reader to the default load. Flood offers 32 large messages
-per reader every tick. Each reader must be polled and each stream must drain
-in order. The probe tags each payload with its sequence and the interval
+case adds an idle reader to the default load. With `STRAIT_TEST_LOAD=retired`,
+that reader disconnects on its first control poll and must receive no depth
+polls. Flood offers 32 large messages per reader every tick. Each active
+reader must be polled and each stream must drain in order. The probe tags
+each payload with its sequence and the interval
 since the preceding depth poll. It reports gaps ending in delivery separately
 when the input was already due at the preceding poll and when it arrived
 later. Gaps ending in empty polls are excluded. At writer entry, depth and
 retained bytes exclude the dequeued input. Oldest age samples only nonempty
 queues. Sample storage is reserved before the run.
+
+On the unpinned i5-8257U above, compare the working idle-strategy build on
+`e20637a` before and after skipping blocked phases. Use the same probe with
+default Park, `STRAIT_TEST_LOAD=retired` and `mixed`, alternating release
+binaries A/B, B/A, A/B under `/usr/bin/time -p`. All 12 runs drained 363,000
+inputs in order at about 330k/s. Retired-slot receive overruns fell from
+2/3/1 to zero because that phase no longer starts.
+
+| Third slot | Light scheduled p99.9 range (µs), before → after | Process CPU range (s), before → after |
+| --- | --- | --- |
+| Retired | 290–45,842 → 225–864 | 0.39–0.46 → 0.34–0.39 |
+| Live idle | 183–33,232 → 501–12,333 | 0.36–0.45 → 0.35–0.44 |
+
+Live idle tails rose in two of three pairs. Variability precludes a latency
+claim pending the [pinned comparison](https://github.com/strait-systems/strait-rs/issues/22).
+The full FIFO timing check uses a simulated clock, not a throughput workload.
 
 Single unpinned runs on x86-64 macOS (Darwin 24.6, rustc 1.97.1, release,
 `d314189` with the probe changes). Values are p99.9 µs by active slot,

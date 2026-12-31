@@ -7,8 +7,8 @@ use std::{
 };
 use strait::{
     connector::pipeline::{
-        Control, DepthMessage, Phase, PhaseBudget, Pipeline, Reader, ReaderEvent, TurnBudget,
-        Writer,
+        Control, DepthMessage, IdleStrategy, Phase, PhaseBudget, Pipeline, Reader, ReaderEvent,
+        TurnBudget, Writer,
         queue::{DepthInput, Limits, Loss, ReaderConfig, ReaderQueue, Source},
     },
     market_data::QueueEvidence,
@@ -34,6 +34,9 @@ struct TimedReader {
     sent: usize,
     burst: usize,
     previous_poll: Option<Instant>,
+    /// The retired workload disconnects its quiet reader on the first control poll.
+    disconnect_on_start: bool,
+    stopped: bool,
     buffers: Buffers,
 }
 
@@ -41,7 +44,10 @@ impl Reader for TimedReader {
     type Error = &'static str;
 
     /// Request a wakeup for the next scheduled burst until all messages have been sent.
-    fn poll_control(&mut self, _: Source) -> Result<Control<ReaderEvent>, Self::Error> {
+    fn poll_control(&mut self, source: Source) -> Result<Control<ReaderEvent>, Self::Error> {
+        if self.disconnect_on_start && !self.stopped {
+            return Ok(Control::Ready(ReaderEvent::Disconnected(source)));
+        }
         if self.sent == TICKS * self.burst {
             return Ok(Control::Idle);
         }
@@ -54,6 +60,7 @@ impl Reader for TimedReader {
         let received_at = Instant::now();
         let previous = self.previous_poll.replace(received_at);
         if self.sent == TICKS * self.burst {
+            assert!(!self.stopped, "depth poll after retirement");
             return Ok(None);
         }
         let arrival = scheduled(self.start, self.burst, self.sent);
@@ -76,7 +83,8 @@ impl Reader for TimedReader {
     }
 
     fn stop_generation(&mut self, _: Source) {
-        assert!(self.previous_poll.is_some(), "reader was never polled");
+        assert_eq!(self.previous_poll.is_none(), self.disconnect_on_start);
+        self.stopped = true;
     }
 }
 
@@ -170,7 +178,10 @@ impl<const N: usize> Writer for Sink<N> {
         Ok(())
     }
 
-    fn invalidate_source(&mut self, _: Source, _: Loss) -> Result<(), Self::Error> {
+    fn invalidate_source(&mut self, source: Source, loss: Loss) -> Result<(), Self::Error> {
+        if self.bursts[source.slot_index] == 0 && loss == Loss::Disconnected {
+            return Ok(());
+        }
         Err("unexpected loss")
     }
 
@@ -183,15 +194,26 @@ impl<const N: usize> Writer for Sink<N> {
 #[ignore = "release-only independent arrival experiment"]
 fn scheduled_bursts() {
     match std::env::var("STRAIT_TEST_LOAD").as_deref() {
-        Ok("mixed") => run_bursts([32, 1, 0]),
-        Ok("flood") => run_bursts([32, 32]),
-        Err(std::env::VarError::NotPresent) => run_bursts([32, 1]),
-        _ => panic!("expected mixed or flood"),
+        Ok("mixed") => run_bursts([32, 1, 0], false),
+        Ok("retired") => run_bursts([32, 1, 0], true),
+        Ok("flood") => run_bursts([32, 32], false),
+        Err(std::env::VarError::NotPresent) => run_bursts([32, 1], false),
+        _ => panic!("expected mixed, retired or flood"),
     }
 }
 
 /// A zero burst keeps an idle reader in the rotation without scheduling arrivals.
-fn run_bursts<const N: usize>(bursts: [usize; N]) {
+fn run_bursts<const N: usize>(bursts: [usize; N], retire_idle: bool) {
+    let strategy = match std::env::var("STRAIT_TEST_IDLE").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("park") => IdleStrategy::Park,
+        Ok("poll" | "spin") => IdleStrategy::BusyPoll,
+        Ok(micros) => IdleStrategy::PollThenPark {
+            idle_poll_duration: Duration::from_micros(
+                micros.parse().expect("expected park, poll or microseconds"),
+            ),
+        },
+        Err(error) => panic!("{error}"),
+    };
     let simulate_slow_pair = std::env::var_os("STRAIT_TEST_SLOW_PAIR").is_some();
     let record_overruns = std::env::var_os("STRAIT_TEST_NO_OVERRUNS").is_none();
     let (done, results) = sync_channel(1);
@@ -231,6 +253,8 @@ fn run_bursts<const N: usize>(bursts: [usize; N]) {
                         sent: 0,
                         burst,
                         previous_poll: None,
+                        disconnect_on_start: retire_idle && burst == 0,
+                        stopped: false,
                         buffers: Rc::clone(pool),
                     },
                 )
@@ -254,7 +278,8 @@ fn run_bursts<const N: usize>(bursts: [usize; N]) {
             readers,
             writer,
         )
-        .unwrap();
+        .unwrap()
+        .with_idle_strategy(strategy);
         let mut budget = TurnBudget::default();
         if let Ok(value) = std::env::var("STRAIT_TEST_BATCH") {
             let phase =
@@ -303,7 +328,7 @@ fn run_bursts<const N: usize>(bursts: [usize; N]) {
     let delivered = TICKS * bursts.iter().sum::<usize>();
     let offered_window = PERIOD * TICKS as u32;
     println!(
-        "whole run delivered={delivered} elapsed={elapsed:?} offered_msg_s={:.0} delivered_msg_s={:.0}",
+        "idle={strategy:?} whole run delivered={delivered} elapsed={elapsed:?} offered_msg_s={:.0} delivered_msg_s={:.0}",
         delivered as f64 / offered_window.as_secs_f64(),
         delivered as f64 / elapsed.as_secs_f64(),
     );
@@ -329,7 +354,7 @@ fn run_bursts<const N: usize>(bursts: [usize; N]) {
             samples.depth.iter().filter(|&&depth| depth > 0).count()
         );
         if bursts[slot] == 0 {
-            println!("slot={slot} idle n=0");
+            println!("slot={slot} idle n=0 retired={retire_idle}");
             continue;
         }
         println!(

@@ -6,6 +6,89 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How the worker waits after an idle round. Busy polling can consume a full logical CPU.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum IdleStrategy {
+    /// Park until notified or the earliest deadline expires.
+    #[default]
+    Park,
+    /// Run complete pipeline rounds without parking. This does not enable kernel busy polling.
+    BusyPoll,
+    /// Poll for a bounded idle period before parking. Only progress renews the budget.
+    PollThenPark {
+        /// Measured between rounds from the first idle round. Zero behaves like parking.
+        idle_poll_duration: Duration,
+    },
+}
+
+/// Worker-local state for one continuous idle period, including spurious wakeups.
+enum IdleWait {
+    Park,
+    BusyPoll,
+    PollThenPark {
+        idle_poll_duration: Duration,
+        idle_since: Option<Instant>,
+    },
+}
+
+impl From<IdleStrategy> for IdleWait {
+    fn from(strategy: IdleStrategy) -> Self {
+        match strategy {
+            IdleStrategy::BusyPoll => Self::BusyPoll,
+            IdleStrategy::PollThenPark { idle_poll_duration } if !idle_poll_duration.is_zero() => {
+                Self::PollThenPark {
+                    idle_poll_duration,
+                    idle_since: None,
+                }
+            }
+            IdleStrategy::Park | IdleStrategy::PollThenPark { .. } => Self::Park,
+        }
+    }
+}
+
+/// One scheduling decision after a complete round.
+#[derive(Debug, PartialEq, Eq)]
+enum WaitAction {
+    Continue,
+    Spin,
+    Park,
+    ParkFor(Duration),
+}
+
+impl IdleWait {
+    /// Only progress renews the idle polling budget. Sample the clock at most once for both
+    /// budget expiry and the remaining time to the earliest control deadline.
+    fn after_round(&mut self, round: RoundState, now: impl FnOnce() -> Instant) -> WaitAction {
+        if round.progressed {
+            if let Self::PollThenPark { idle_since, .. } = self {
+                *idle_since = None;
+            }
+            return WaitAction::Continue;
+        }
+        let current = match self {
+            Self::BusyPoll => return WaitAction::Spin,
+            Self::Park if round.deadline.is_none() => return WaitAction::Park,
+            Self::Park => now(),
+            Self::PollThenPark {
+                idle_poll_duration,
+                idle_since,
+            } => {
+                let current = now();
+                if current.duration_since(*idle_since.get_or_insert(current)) < *idle_poll_duration
+                {
+                    return WaitAction::Spin;
+                }
+                current
+            }
+        };
+        match round.deadline {
+            None => WaitAction::Park,
+            Some(deadline) if deadline > current => WaitAction::ParkFor(deadline - current),
+            Some(_) => WaitAction::Continue,
+        }
+    }
+}
+
 /// Identifies which part of a reader visit exceeded its time limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -89,9 +172,16 @@ impl<R: Reader, W: Writer<Error = R::Error>> Pipeline<R, W> {
         stop: &StopToken,
         scheduler: &mut Scheduler<impl FnMut(Source, Phase, Duration)>,
     ) -> Result<(), R::Error> {
+        let mut idle = IdleWait::from(self.idle_strategy);
         while !stop.is_requested() {
             let round = scheduler.run_round(self, || stop.is_requested(), Instant::now)?;
-            round.wait_if_idle(stop);
+            match idle.after_round(round, Instant::now) {
+                WaitAction::Continue => {}
+                WaitAction::Spin => std::hint::spin_loop(),
+                _ if stop.is_requested() => break,
+                WaitAction::Park => thread::park(),
+                WaitAction::ParkFor(remaining) => thread::park_timeout(remaining),
+            }
         }
         Ok(())
     }
@@ -135,7 +225,7 @@ impl<Recorder: FnMut(Source, Phase, Duration)> Scheduler<Recorder> {
         now: impl Fn() -> Instant,
     ) -> Result<RoundState, R::Error> {
         let mut round = RoundState::default();
-        let Pipeline { slots, writer } = pipeline;
+        let Pipeline { slots, writer, .. } = pipeline;
         // Start with the previous last reader without moving slots or changing source IDs.
         let (prefix, suffix) = match slots.split_at_mut_checked(self.first_slot) {
             Some(parts) => parts,
@@ -161,8 +251,10 @@ impl<Recorder: FnMut(Source, Phase, Duration)> Scheduler<Recorder> {
             if slot.queue().depth() > 0 {
                 receive.messages = 1;
             }
-            let received =
-                round.run_phase(receive, &stopped, &now, || slot.receive_depth(writer))?;
+            let received = match slot.receive_steps(writer) {
+                Some(step) => round.run_phase(receive, &stopped, &now, step)?,
+                None => PhaseResult::default(),
+            };
             if let Some(excess) = received.overrun {
                 (self.record_overrun)(slot.queue().source(), Phase::Receive, excess);
             }
@@ -176,7 +268,7 @@ impl<Recorder: FnMut(Source, Phase, Duration)> Scheduler<Recorder> {
             // A disconnect queued during reception must win over draining a full FIFO.
             round.record_control_result(slot.poll_control(writer)?);
             round.record_control_result(writer.poll_control(slot.queue())?);
-            if slot.queue().depth() == 0 {
+            if !slot.can_process() {
                 continue;
             }
             if stopped() {
@@ -258,24 +350,6 @@ impl RoundState {
             Control::Idle => {}
         }
     }
-
-    /// Park only if the round was idle and no stop was requested.
-    /// Components must arm wakeups before reporting idle.
-    /// The next round rechecks readiness even if the thread woke up spuriously.
-    fn wait_if_idle(self, stop: &StopToken) {
-        if self.progressed || stop.is_requested() {
-            return;
-        }
-        match self.deadline {
-            Some(deadline) => {
-                // Polling later slots may have already consumed the remaining time.
-                if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-                    thread::park_timeout(remaining);
-                }
-            }
-            None => thread::park(),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -290,6 +364,64 @@ mod tests {
 
     const TICK: Duration = Duration::from_micros(1);
     type Clock = Rc<Cell<Instant>>;
+
+    #[test]
+    fn idle_budget_expires_across_rounds_and_only_progress_renews_it() {
+        let start = Instant::now();
+        let mut idle = IdleWait::from(IdleStrategy::PollThenPark {
+            idle_poll_duration: TICK * 2,
+        });
+        let round = || RoundState {
+            progressed: false,
+            deadline: Some(start + TICK * 3),
+        };
+        assert_eq!(idle.after_round(round(), || start), WaitAction::Spin);
+        assert_eq!(idle.after_round(round(), || start + TICK), WaitAction::Spin);
+        assert_eq!(
+            idle.after_round(round(), || start + TICK * 2),
+            WaitAction::ParkFor(TICK)
+        );
+        assert_eq!(
+            idle.after_round(round(), || start + TICK * 3),
+            WaitAction::Continue
+        );
+        assert_eq!(
+            idle.after_round(RoundState::default(), || start + TICK * 4),
+            WaitAction::Park
+        );
+        let progress = RoundState {
+            progressed: true,
+            deadline: None,
+        };
+        assert_eq!(
+            idle.after_round(progress, || unreachable!()),
+            WaitAction::Continue
+        );
+        assert_eq!(
+            idle.after_round(RoundState::default(), || start + TICK * 5),
+            WaitAction::Spin
+        );
+    }
+
+    #[test]
+    fn untimed_idle_waits_skip_the_clock_without_deadlines() {
+        for (strategy, expected) in [
+            (IdleStrategy::default(), WaitAction::Park),
+            (IdleStrategy::BusyPoll, WaitAction::Spin),
+            (
+                IdleStrategy::PollThenPark {
+                    idle_poll_duration: Duration::ZERO,
+                },
+                WaitAction::Park,
+            ),
+        ] {
+            let mut idle = IdleWait::from(strategy);
+            assert_eq!(
+                idle.after_round(RoundState::default(), || unreachable!()),
+                expected
+            );
+        }
+    }
 
     /// Emits numbered messages with a fixed simulated receive cost.
     struct Feed {
@@ -425,6 +557,45 @@ mod tests {
             assert_eq!(pipeline.slots[1].queue().depth(), 0);
             assert!(pipeline.writer.applied.is_empty());
         }
+    }
+
+    #[test]
+    fn full_fifo_skips_receive_timing_but_still_drains_after_control() {
+        let mut pipeline = setup(&[5]);
+        let clock = Rc::clone(&pipeline.writer.clock);
+        let mut scheduler = Scheduler::new(
+            TurnBudget {
+                receive: PhaseBudget::new(4, 10 * TICK).unwrap(),
+                process: PhaseBudget::new(1, 10 * TICK).unwrap(),
+            },
+            |_, _, _| unreachable!(),
+        );
+        // End the first round with a full FIFO before processing starts.
+        let filled_at = clock.get() + 4 * TICK;
+        scheduler
+            .run_round(&mut pipeline, || clock.get() >= filled_at, || clock.get())
+            .unwrap();
+        assert!(!pipeline.slots[0].queue().can_receive());
+
+        let reads = Cell::new(0);
+        pipeline.writer.control_backlog.clear();
+        scheduler
+            .run_round(
+                &mut pipeline,
+                || false,
+                || {
+                    reads.set(reads.get() + 1);
+                    clock.get()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            reads.get(),
+            2,
+            "only the process phase should read the clock"
+        );
+        assert_eq!(pipeline.writer.control_backlog.len(), 2);
+        assert_eq!(pipeline.writer.applied, [(0, 1)]);
     }
 
     #[test]

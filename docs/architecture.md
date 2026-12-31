@@ -436,7 +436,10 @@ and its FIFO. Only that FIFO's installed source can deliver depth.
 The [scheduler](../src/connector/pipeline/execution.rs) starts in configuration
 order and moves the previous last slot to the front of the next visit order.
 Slot identities stay fixed. Each visit polls control even for full or retired
-readers, then runs independently bounded receive and processing phases.
+readers. Receive and processing phases have independent budgets. Start
+receive timing only when the FIFO has capacity and its source is active.
+Full live FIFOs can drain. Retired FIFOs keep old inputs until replacement
+discards them and skip both phase timers.
 Check control again before draining. When a previous turn left a backlog,
 limit reception to one message to leave processing capacity for catch-up.
 Use `Pipeline::into_run_with_budget` to configure both phases. To also record
@@ -448,7 +451,15 @@ and the [offline measurements](engineering/testing.md#pipeline-scheduling-probe)
 Readers and the writer report [Control](../src/connector/pipeline.rs) results
 outside the FIFO. Arm wakeups and recheck readiness before reporting idle.
 The loop combines progress and deadlines across all slots and the writer.
-After an idle round, the worker parks until a wakeup or the earliest deadline.
+By default an idle round parks until a wakeup or the earliest deadline.
+Set `Pipeline::with_idle_strategy` before any run entry point to opt into
+experimental polling. `BusyPoll` keeps running full rounds. `PollThenPark`
+does so for one budget per consecutive idle period, checked between rounds.
+Only progress resets the budget. Zero duration selects parking. Both modes
+retain stop checks, control deadlines and wakeup registration. Budget up to
+one logical CPU per busy-polling worker and verify power, headroom, overload and
+tail latency under the [CPU contract](engineering/guidelines.md#cpu-work-and-scheduling)
+before deployment.
 
 On first loss the FIFO blocks delivery, the writer invalidates dependent books
 and the reader stops that generation. The slot keeps polling control for
