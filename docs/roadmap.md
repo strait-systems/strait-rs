@@ -110,6 +110,20 @@ Spot batches once the writer integrates the book. [#24](https://github.com/strai
 | Bounded replay, supervision and recovery | Pending | Pending |
 | Offline connector acceptance | Partial | Pending |
 
+Use the [supervisor handoff](engineering/connections.md#supervisor-handoff)
+and [recovery decisions](engineering/connections.md#recovery-decisions) when
+designing each Spot interface. Deliver the following steps in order.
+
+1. Subscribe to BTCUSDT depth and report transport and upgrade failures.
+2. Correlate bounded snapshot requests, deadlines and venue responses.
+3. Give the writer ownership of alignment, bounded replay and invalidation.
+4. Exercise one complete attempt against a local server, including shutdown.
+5. Supervise replacement on the same worker with bounded retries and
+   admission. Verify recovery before integrating consumer publication.
+
+Enforce shared limits from the first retrying implementation. Expand the
+connection manager to coordinate multiple connections in Phase 6.
+
 **Acceptance** · Document each feed and test its rules independently. Both products
 must pass [offline acceptance](engineering/testing.md#connector-acceptance) and
 [Phase 4 connection checks](engineering/connections.md#acceptance-and-observability)

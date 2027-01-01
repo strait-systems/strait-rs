@@ -49,9 +49,13 @@ contracts still apply. The diagram does not establish latency or readiness evide
 ### Connections
 
 The connection manager coordinates admission, shared budgets and shutdown.
-One supervisor owns each socket, including a multiplexed socket. Readers and
-senders exchange traffic directly with the venue. Spot snapshots use a separate
-WebSocket API SBE session. USD-M uses REST with bounded request scheduling.
+One supervisor owns the lifecycle of each logical connection across socket
+generations. The reader owns the installed depth socket and serializes its
+control replies. Spot snapshots use a separate WebSocket API SBE session
+with its own generation. USD-M uses REST with bounded request scheduling.
+The [supervisor handoff](engineering/connections.md#supervisor-handoff)
+runs outside steady-state depth delivery. Normal updates require no supervisor
+round trip.
 
 The diagram's query request/result arrows describe a logical API operation.
 A request client may receive responses itself or share a response reader/handler;
@@ -464,7 +468,10 @@ before deployment.
 On first loss the FIFO blocks delivery, the writer invalidates dependent books
 and the reader stops that generation. The slot keeps polling control for
 supervisor-approved replacements. Its next poll sees the installed source.
-Stop or an endpoint error runs local shutdown before returning to the worker.
+A recoverable disconnect uses `ReaderEvent::Disconnected`. Returning `Err`
+from a reader or writer stops the entire pipeline and runs local shutdown.
+Reserve that path for failures that prevent safe operation. A requested
+pipeline stop also runs local shutdown.
 If source invalidation fails, writer shutdown invalidates all remaining output
 before the slot stops that generation.
 Panic and pre-run cancellation rely on resource drop and supervision, so
