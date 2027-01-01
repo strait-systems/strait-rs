@@ -10,10 +10,16 @@ this contract does not claim they are implemented or mandate a universal transpo
 
 ## Lifecycle and Ownership
 
-Define explicit states and transitions for dialing, transport established,
-subscribing, synchronizing, streaming, reconnect waiting, stopping, and stopped.
-A connected socket does not imply an acknowledged subscription, synchronized book,
-or fresh data. Separate connection health from per-instrument validity/freshness.
+An admitted attempt moves from dialing to transport established, then to
+streaming after the feed's subscription requirements are met. A direct
+subscription can complete at upgrade. An explicit subscription must wait for
+its matching acknowledgement. On failure, retire the attempt before retry
+wait or terminal stop. Cancellation from any state enters stopping and
+prevents new admission. Report stopped only after cleanup completes.
+
+The writer tracks synchronization separately for each instrument. Streaming
+can coexist with `Syncing`, `Invalid` or `Live`. Even a `Live` view requires
+[freshness and an age check](latency.md#freshness-and-overload) at use time.
 
 The connection manager owns the registry, shared admission and venue-wide
 budgets. Each supervisor owns one connection's lifecycle, including deadlines,
@@ -34,6 +40,57 @@ must run without new depth arrivals and must not queue behind saturated data tra
 On disconnect, invalidate every dependent instrument promptly and retire old inputs.
 Cancel/join old producers before activating a replacement; no duplicate live readers,
 subscriptions, or reconnect attempts for the same connection generation.
+
+### Supervisor handoff
+
+The [slot](../../src/connector/pipeline/slot.rs) already handles local loss
+and replacement. The external handoff below is a contract for supervised
+readers. The [binary reader](#binary-websocket-reader) handles one attempt.
+
+1. **Retire.** On depth disconnect or delivery loss, the FIFO records the
+   first loss and blocks delivery. The slot calls `Writer::invalidate_source`
+   before `Reader::stop_generation`. Pipeline control reports the pipeline,
+   retired `Source` (slot and generation), FIFO loss and any reader diagnosis
+   to the supervisor. Preserve the cause before socket drop. Ignore duplicate
+   or stale reports when scheduling retries.
+2. **Replace.** After cleanup, backoff and admission, the supervisor dials
+   off the worker with a strictly newer generation. Transfer the candidate
+   socket with the expected retired source and proposed generation. Release
+   cancelled, stale or rejected candidates. Never wrap or reuse an identity.
+3. **Confirm.** The reader proposes `ReaderEvent::Reconnect`. The FIFO accepts
+   only a matching retired source and newer generation. The reader checks
+   the source on its next poll before using the candidate and reports the
+   outcome. The writer starts a new cycle before applying replacement data.
+   A stop wins over any pending replacement.
+
+Bound pending reports and commands by count and retained bytes per slot and
+in aggregate. Serialize replacements per slot. Retain each generation's
+first terminal outcome until acknowledgement or shutdown takes ownership. Reserve failure and
+cancellation delivery independently of both depth and ordinary commands.
+Wake parked owners and recheck before sleeping. Never block the worker on
+admission, retry timers, joins or a full control queue. On handoff timeout
+or channel loss, escalate to the pipeline owner. If installation is uncertain,
+confirm retirement or stop the pipeline before authorizing another attempt.
+
+### Recovery decisions
+
+| Observed condition | Scope and action |
+| --- | --- |
+| Dial failure, EOF, transport silence or Pong timeout | The supervisor retries transient failures under the [retry policy](#reconnect-backoff-and-jitter). Invalidate all dependent books on loss of an installed depth source. |
+| Invalid configuration, confirmed authentication failure or unsupported protocol | Stop automatic attempts for that configuration. Preserve a bounded reason. An upgrade rejection alone does not identify an authentication failure. |
+| Full FIFO with no loss | Drain under the processing budget. Continue control polls. Loss of a required input retires the active source. |
+| Sequence gap or replay overflow | The writer invalidates the affected instrument. Use a [new cycle and receipt cutoff](../architecture.md#incremental-delivery-and-recovery) on a continuous source when isolation is safe. Otherwise retire the source. |
+| Snapshot timeout or API connection loss | Fail affected requests. Retry within admission, synchronization deadline and replay bounds. Keep independent healthy depth streams running. |
+| Venue rate limit | Apply the venue cooldown to the affected admission budget. Preserve retry timing across reconnects. |
+| Failed invalidation, worker exit or stall | The pipeline owner treats all dependent output as unusable and follows [worker shutdown](../architecture.md#worker-lifecycle). |
+
+Carry the operation, bounded failure category and optional venue status and
+retry time across the decision boundary. Never forward peer text or credentials.
+A snapshot client correlates its request ID and API session, where applicable,
+with the instrument, depth source and writer cycle. Reject late successes
+and failures before they can change the current book or trigger a retry for
+another request. Apply independently valid venue-wide limits even when the
+request has expired.
 
 ### Binary WebSocket reader
 
@@ -161,6 +218,10 @@ Run each applicable check when the capability lands and retain it thereafter.
   snapshots and cancellation at every stage. Test snapshot races, duplicates,
   out-of-order inputs, gaps and stale generations. Check backoff bounds and
   overflow, cooldowns, retry exhaustion, admission denial and stability-based reset.
+  Extend [slot lifecycle coverage](../../tests/pipeline_lifecycle.rs) through
+  the supervisor. Saturate data and command queues, race stop with a completed
+  dial and deliver duplicate losses and late snapshot errors. Verify one
+  retirement, no leaked candidate, no stale retry and continued peer progress.
 - **Phase 5, integrated books.** Verify invalidation and time to fresh views
   after recovery. Exercise quiet feeds, backlog and slow consumers under the
   initial dozens-of-messages/s case and larger sustained and burst workloads.
