@@ -1,4 +1,6 @@
 //! Offline arrivals follow a fixed schedule even when the worker falls behind.
+#[path = "support/idle.rs"]
+mod idle;
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -7,8 +9,8 @@ use std::{
 };
 use strait::{
     connector::pipeline::{
-        Control, DepthMessage, IdleStrategy, Phase, PhaseBudget, Pipeline, Reader, ReaderEvent,
-        TurnBudget, Writer,
+        Control, DepthMessage, Phase, PhaseBudget, Pipeline, Reader, ReaderEvent, TurnBudget,
+        Writer,
         queue::{DepthInput, Limits, Loss, ReaderConfig, ReaderQueue, Source},
     },
     market_data::QueueEvidence,
@@ -204,16 +206,7 @@ fn scheduled_bursts() {
 
 /// A zero burst keeps an idle reader in the rotation without scheduling arrivals.
 fn run_bursts<const N: usize>(bursts: [usize; N], retire_idle: bool) {
-    let strategy = match std::env::var("STRAIT_TEST_IDLE").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("park") => IdleStrategy::Park,
-        Ok("poll" | "spin") => IdleStrategy::BusyPoll,
-        Ok(micros) => IdleStrategy::PollThenPark {
-            idle_poll_duration: Duration::from_micros(
-                micros.parse().expect("expected park, poll or microseconds"),
-            ),
-        },
-        Err(error) => panic!("{error}"),
-    };
+    let strategy = idle::idle_strategy();
     let simulate_slow_pair = std::env::var_os("STRAIT_TEST_SLOW_PAIR").is_some();
     let record_overruns = std::env::var_os("STRAIT_TEST_NO_OVERRUNS").is_none();
     let (done, results) = sync_channel(1);

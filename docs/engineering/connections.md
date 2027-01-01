@@ -35,6 +35,36 @@ On disconnect, invalidate every dependent instrument promptly and retire old inp
 Cancel/join old producers before activating a replacement; no duplicate live readers,
 subscriptions, or reconnect attempts for the same connection generation.
 
+### Binary WebSocket reader
+
+The [reader](../../src/connector/websocket.rs) covers one connection attempt.
+Dial before reception on a Tokio runtime with I/O and time enabled. Keep its
+driver running through pipeline shutdown. One timeout covers DNS, TCP, TLS
+and upgrade. Dropping the future cancels delivery. An OS resolver call already
+running on Tokio's blocking pool can outlive cancellation. Use trusted public
+endpoints without secrets. Only literal loopback permits plaintext. WSS uses
+rustls hostname and certificate checks with WebPKI roots. There are no
+redirects, proxies, credential headers or compression.
+
+Move the upgraded reader to its assigned slot before the first poll. The worker
+owns all reads and automatic replies. Reactor wakeups unpark that worker.
+Each receive poll permits one TCP read plus buffered work, yielding even for
+empty continuation floods. Configure frame and reassembled message caps.
+The 8 KiB initial read buffer can grow for frames. The 1 KiB write limit
+covers automatic responses. Account separately for TLS, kernel buffers,
+fragment assembly and [payload ownership](testing.md#websocket-transport).
+
+Only complete binary messages enter the FIFO. Ping queues a matching pong.
+Control polls flush it before more reads and enforce pong and idle deadlines
+even with a full FIFO. Control traffic resets transport silence only. Close
+gets one best-effort reply poll. EOF, protocol errors, oversized messages
+and timeouts retire the source through pipeline control. Invalidation precedes
+socket drop. Local shutdown aborts the socket without a close wait.
+
+[Loopback tests](../../tests/websocket.rs) exercise the reader and pipeline.
+Binance authentication, subscription handling, venue limits, reconnect
+admission and book freshness remain product and supervisor work.
+
 ## Reconnect, Backoff, and Jitter
 
 Classify retryable network/venue failures versus unsupported configuration/protocol

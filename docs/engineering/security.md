@@ -4,7 +4,8 @@ Public market data is untrusted input. Production safety includes preventing fal
 books, silent stale output, CPU/memory exhaustion, and compromised builds. Apply this
 contract alongside [production engineering](guidelines.md) and [testing](testing.md).
 Spot has a bounded SBE protocol reader with offline tests and mutation smoke coverage.
-Transport is not implemented; no security certification is claimed.
+The [WebSocket reader](connections.md#binary-websocket-reader) has local fault tests.
+Live venue security and recovery remain unverified.
 
 ## Input and Transport
 
@@ -102,7 +103,7 @@ and [generated sequence interval tests](../../tests/spot_protocol.rs).
 The [CI workflow](../../.github/workflows/ci.yml) runs the tests but does not
 explicitly run the smoke program's main function. Run the
 [smoke command](testing.md#spot-sbe) for affected PRs and record the
-result. Coverage-guided fuzzing, transport fault injection and long-running
+result. Coverage-guided fuzzing, sustained transport fault injection and long-running
 soak tests remain outstanding.
 
 ## Connection Failures and Resource Isolation

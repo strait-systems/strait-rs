@@ -52,3 +52,7 @@ harness = false
 [[bench]]
 name = "pipeline_fifo"
 harness = false
+
+[[bench]]
+name = "websocket"
+harness = false

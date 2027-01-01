@@ -1,4 +1,4 @@
-//! Single-threaded offline CPU/allocation probe. Setup and reporting are excluded.
+//! Local CPU/allocation probe. WebSocket counters include the Tokio driver. Setup and reporting are excluded.
 //! The allocator delegates unchanged layouts/pointers to System; it does not pool,
 //! dereference, retain or alter allocations. Atomics measure calls, not application ordering.
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -84,6 +84,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| "2".to_owned())
         .parse()?;
     let duration = Duration::from_secs(seconds);
+    if std::env::args().nth(2).as_deref() == Some("websocket") {
+        profile_websocket(duration);
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("lifecycle") {
         return profile_lifecycle(duration);
     }
@@ -504,5 +508,27 @@ fn profile_lifecycle(duration: Duration) -> Result<(), Box<dyn std::error::Error
     match outcome {
         WorkerExit::Finished(Ok(())) if startup == Startup::Ready => Ok(()),
         _ => Err(format!("lifecycle probe failed: {startup:?}, {outcome:?}").into()),
+    }
+}
+
+#[path = "../tests/support/websocket_load.rs"]
+mod websocket_load;
+
+/// Count process-wide allocations during warmed loopback transfers.
+fn profile_websocket(duration: Duration) {
+    for (messages, bytes, label) in [(1, 98, "ws_1x98"), (8, 2098, "ws_8x2098")] {
+        let mut burst = websocket_load::Burst::new(messages, bytes);
+        for _ in 0..100 {
+            burst.transfer();
+        }
+        reset();
+        ENABLED.store(true, Ordering::Relaxed);
+        let start = Instant::now();
+        let mut count = 0;
+        while start.elapsed() < duration {
+            burst.transfer();
+            count += u64::from(messages);
+        }
+        report(label, count, start.elapsed());
     }
 }

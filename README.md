@@ -4,8 +4,9 @@
 
 > **Status:** Early development. Spot SBE depth/snapshot decoding and a pure sequence
 > gate are implemented with offline fixtures. The [L2 book](src/book/l2.rs) is tested
-> independently. Network sessions, recovery orchestration and writer integration
-> remain planned. APIs are unstable.
+> independently. The [WebSocket reader](src/connector/websocket.rs) runs on
+> loopback with the pipeline. Binance subscriptions, recovery orchestration
+> and book integration remain planned. APIs are unstable.
 
 Strait is an open-source Rust project focused on public market data: exchange feeds, snapshot/update synchronization,
 sequence validation, local L2 books, and recovery. **Low latency is a core design
