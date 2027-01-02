@@ -25,6 +25,15 @@ Live venue security and recovery remain unverified.
 - Bound diagnostics and redact secrets. Arbitrary input must not become commands,
   file paths, metric labels, or a reason to bypass validation.
 
+The optional [Spot depth subscription](connections.md#spot-sbe-diff-depth)
+pins its TLS origin and marks the key header sensitive. Tungstenite 0.28
+logs serialized handshake bytes at TRACE, bypassing header redaction.
+`spot-sbe-stream` enables `log/max_level_debug` across the shared `log` dependency,
+including other users in the application. A compile-time check rejects a TRACE
+override. Recheck the shared dependency with `cargo tree --all-features -e features -i log`
+on upgrades. Keep keys out of URLs and application logs. Memory zeroization
+is not guaranteed.
+
 ## Supervision, Cancellation, and Recovery
 
 Define ownership and supervision for readers, snapshot workers, writers, and timers.

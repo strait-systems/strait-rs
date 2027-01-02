@@ -1224,6 +1224,7 @@ dependencies = [
  "criterion",
  "futures-util",
  "libc",
+ "log",
  "reqwest",
  "serde",
  "serde_json",

@@ -105,7 +105,7 @@ Spot batches once the writer integrates the book. [#24](https://github.com/strai
 | --- | --- | --- |
 | Depth and snapshot decoding | Implemented offline | Pending |
 | Sequence gate and generated interval tests | Implemented offline | Pending |
-| WebSocket depth subscription and lifecycle | Pending | Pending |
+| WebSocket depth subscription and lifecycle | [Direct BTCUSDT subscription](engineering/connections.md#spot-sbe-diff-depth), supervision pending | Pending |
 | Snapshot acquisition | WebSocket API SBE planned | REST planned |
 | Bounded replay, supervision and recovery | Pending | Pending |
 | Offline connector acceptance | Partial | Pending |

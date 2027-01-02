@@ -101,7 +101,8 @@ and upgrade. Dropping the future cancels delivery. An OS resolver call already
 running on Tokio's blocking pool can outlive cancellation. Use trusted public
 endpoints without secrets. Only literal loopback permits plaintext. WSS uses
 rustls hostname and certificate checks with WebPKI roots. There are no
-redirects, proxies, credential headers or compression.
+redirects, proxies or compression. The public endpoint-based dialer never
+adds credentials.
 
 Move the upgraded reader to its assigned slot before the first poll. The worker
 owns all reads and automatic replies. Reactor wakeups unpark that worker.
@@ -119,8 +120,34 @@ and timeouts retire the source through pipeline control. Invalidation precedes
 socket drop. Local shutdown aborts the socket without a close wait.
 
 [Loopback tests](../../tests/websocket.rs) exercise the reader and pipeline.
-Binance authentication, subscription handling, venue limits, reconnect
-admission and book freshness remain product and supervisor work.
+
+### Spot SBE Diff Depth
+
+Enable `spot-sbe-stream` and call
+[`spot::websocket::connect_btcusdt_depth`](../../src/connector/binance/spot/websocket/subscription.rs)
+with a source, an Ed25519 API key identifier and transport limits.
+The [Binance SBE stream rules](https://github.com/binance/binance-spot-api-docs/blob/master/sbe-market-data-streams.md)
+allow a direct upgrade at `wss://stream-sbe.binance.com:9443/ws/btcusdt@depth`.
+The key travels only in `X-MBX-APIKEY`. Use a key without trading permissions
+and never pass private signing material. The local limit is 1–256 visible
+ASCII bytes. Review the [logging restriction](security.md#input-and-transport)
+before enabling this feature.
+
+There is no separate subscription acknowledgement. Move the reader into
+its assigned slot and validate binary updates against `BTCUSDT` at the writer.
+A successful upgrade gives no evidence of depth freshness or book alignment.
+Any text frame, including a shutdown notice, retires the source as a protocol
+disconnect. This attempt does not schedule a replacement.
+
+Binance sends Ping every 20 seconds and allows one minute for Pong. Configure
+idle time with scheduling margin and a Pong flush timeout below one minute.
+The five client messages per second limit covers Pongs, Pings and JSON commands.
+This reader only sends Pongs among those three. As a conservative local policy,
+a Ping within 201 ms of a completed Pong flush retires the source before the
+next reply. This can reject a burst even when the venue would allow it.
+The caller owns admission across attempts (300 per IP per five minutes),
+renewal before the 24-hour connection limit and recovery. Each attempt uses
+one of the 1,024 streams allowed per connection.
 
 ## Reconnect, Backoff, and Jitter
 

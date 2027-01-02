@@ -21,8 +21,8 @@ use tokio::{
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
     tungstenite::{
-        Error, Message, client::IntoClientRequest, error::ProtocolError, http::Uri,
-        protocol::WebSocketConfig,
+        Error, Message, client::IntoClientRequest, error::ProtocolError,
+        handshake::client::Request, http::Uri, protocol::WebSocketConfig,
     },
 };
 
@@ -141,6 +141,8 @@ pub enum Disconnect {
     Oversized,
     Idle,
     PongFlushTimeout,
+    /// Another Ping would require a reply sooner than the venue allows.
+    PongRateLimit,
 }
 
 /// Allow a single underlying read per poll. Even a stream of empty continuation
@@ -206,6 +208,9 @@ pub struct WebSocketReader {
     limits: Limits,
     idle_deadline: Instant,
     pong_flush_deadline: Option<Instant>,
+    /// Optional spacing between a completed flush and admission of the next reply.
+    minimum_pong_interval: Duration,
+    last_pong_flush: Option<Instant>,
     worker_waker: Option<Waker>,
     disconnect: Option<Disconnect>,
 }
@@ -218,11 +223,21 @@ impl WebSocketReader {
         endpoint: &str,
         limits: Limits,
     ) -> Result<Self, TransportError> {
-        limits.validate()?;
-
         let request = endpoint
             .into_client_request()
             .map_err(|_| TransportError::Configuration)?;
+        Self::connect_request(source, request, limits, Duration::ZERO).await
+    }
+
+    /// Dial a connector-owned upgrade request once. Product code binds any
+    /// credentials to its fixed TLS origin and supplies its control traffic policy.
+    pub(super) async fn connect_request(
+        source: Source,
+        request: Request,
+        limits: Limits,
+        minimum_pong_interval: Duration,
+    ) -> Result<Self, TransportError> {
+        limits.validate()?;
         let target = DialTarget::from_uri(request.uri())?;
         let config = limits.websocket_config();
 
@@ -259,6 +274,8 @@ impl WebSocketReader {
             limits,
             idle_deadline,
             pong_flush_deadline: None,
+            minimum_pong_interval,
+            last_pong_flush: None,
             worker_waker: None,
             disconnect: None,
         })
@@ -296,6 +313,9 @@ impl WebSocketReader {
                     match Pin::new(stream).poll_flush(&mut Context::from_waker(waker)) {
                         Poll::Ready(Ok(())) => {
                             self.pong_flush_deadline = None;
+                            if !self.minimum_pong_interval.is_zero() {
+                                self.last_pong_flush = Some(Instant::now());
+                            }
                             return Control::Ready(ReaderEvent::Progress);
                         }
                         Poll::Ready(Err(_)) => self.disconnect = Some(Disconnect::ConnectionLost),
@@ -359,6 +379,14 @@ impl Reader for WebSocketReader {
                 }));
             }
             Some(Ok(Message::Ping(_))) => {
+                // tungstenite has queued the reply. Retire before any further I/O
+                // if flushing it would violate the configured spacing.
+                if self.last_pong_flush.is_some_and(|last_flush| {
+                    received_at.duration_since(last_flush) < self.minimum_pong_interval
+                }) {
+                    self.fail(Disconnect::PongRateLimit);
+                    return Ok(None);
+                }
                 self.pong_flush_deadline = Some(
                     received_at
                         .checked_add(self.limits.pong_flush_timeout)

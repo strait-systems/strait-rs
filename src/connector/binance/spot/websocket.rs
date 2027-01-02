@@ -1,5 +1,5 @@
-//! Setup/recovery request construction for the planned persistent snapshot session.
-//! Transport, retry, supervision and credentials are intentionally not exposed yet.
+//! Direct BTCUSDT depth subscription and snapshot request construction.
+//! The snapshot session and retry policy belong to separate components.
 //!
 //! Official [SBE stream connection rules](https://github.com/binance/binance-spot-api-docs/blob/master/sbe-market-data-streams.md#general-information),
 //! [WebSocket API connection rules](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-api.md#general-api-information),
@@ -67,3 +67,8 @@ impl<'a> SnapshotRequest<'a> {
         Ok(())
     }
 }
+
+#[cfg(feature = "spot-sbe-stream")]
+mod subscription;
+#[cfg(feature = "spot-sbe-stream")]
+pub use subscription::connect_btcusdt_depth;

@@ -21,10 +21,10 @@ byte corruption, bad layouts, identity mismatches and over-limit payloads.
 
 ## Offline protocol
 
-The planned Spot connector uses SBE Diff Depth and a separate persistent
-WebSocket API SBE snapshot session. This choice still needs comparison with
-warmed HTTP. The [Spot core](../../../../src/connector/binance/spot.rs) only
-decodes messages and validates sequence actions offline. The
+The [Spot subscription](../../../../docs/engineering/connections.md#spot-sbe-diff-depth)
+uses SBE Diff Depth. A separate persistent WebSocket API SBE snapshot session
+is planned and still needs comparison with warmed HTTP. The offline fixtures
+exercise decoding and sequence actions without credentials. The
 [replay](../../../../examples/spot_replay.rs) simulates application without
 updating a book. See [offline checks](../../../../docs/engineering/testing.md#spot-sbe) and
 [benchmarks](../../../../docs/engineering/testing.md#component-benchmarks).

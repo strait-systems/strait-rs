@@ -10,7 +10,14 @@ readme = "README.md"
 keywords = ["trading", "market-data", "orderbook", "crypto", "rust"]
 categories = ["network-programming"]
 
+[features]
+# tungstenite 0.28 traces serialized upgrade headers, including sensitive values.
+# Keep the subscription opt-in to avoid imposing a shared log ceiling on all users.
+# Revisit this gate and the TRACE guard once all supported versions omit sensitive headers from logs.
+spot-sbe-stream = ["dep:log", "log/max_level_debug"]
+
 [dependencies]
+log = { version = "0.4", optional = true }
 # Official SbeTool output; Java is used only when regenerating this local crate.
 spot_stream = { version = "0.1.0", path = "generated/binance-stream" }
 spot_sbe = { version = "0.1.0", path = "generated/binance-api" }
