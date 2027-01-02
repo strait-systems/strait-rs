@@ -1,7 +1,7 @@
 //! Binance Spot public market data connector.
 //!
 //! Initial protocol core: SBE depth and WebSocket API SBE snapshots.
-//! Network lifecycle and shared book integration are not implemented yet.
+//! Enable `spot-sbe-stream` for one BTCUSDT depth connection. Recovery and book integration remain planned.
 
 pub mod depth;
 pub mod sbe;

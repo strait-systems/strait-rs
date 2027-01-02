@@ -982,6 +982,32 @@ isolate wakeup cost or justify changing the default. Repeat with controlled
 CPU placement and scheduler tracing under [#22](https://github.com/strait-systems/strait-rs/issues/22).
 TLS, book publication and sustained overload remain outside this probe.
 
+#### Spot subscription build comparison
+
+Compared `2add405` with the [direct subscription](connections.md#spot-sbe-diff-depth)
+working tree on the same unpinned host. Repeat the WebSocket commands above,
+adding `--features spot-sbe-stream` to candidate Cargo commands. Run baseline,
+candidate, candidate, baseline for Criterion and the Park probe. Run the
+allocation probe once per build. Captures are in `artifacts/spot-depth-subscription/`.
+
+| Loopback measurement | Baseline | Candidate |
+| --- | --- | --- |
+| 1 × 98 B, µs per burst | 31.13 / 29.53 | 25.45 / 34.13 |
+| 8 × 2,098 B, µs per burst | 43.60 / 42.97 | 43.79 / 44.89 |
+| Park receipt to writer p99.9, µs | 16.33 / 21.41 | 15.09 / 15.33 |
+| Park scheduled to writer p99.9, ms | 2.17 / 30.77 | 0.27 / 0.33 |
+
+All four Park runs delivered 11,000 ordered frames each. Both builds allocated
+and freed once per message without reallocations. The two-second probes
+delivered 91,062 / 489,176 messages before and 93,625 / 407,400 after for
+small / large frames. Process user and system time went from 1.29 / 2.40 s
+to 1.19 / 2.26 s. The large burst estimates rose slightly with overlapping
+intervals and the instrumented large-frame count fell. Run variability
+precludes a firm performance conclusion. Repeat on the reference worker
+under [#22](https://github.com/strait-systems/strait-rs/issues/22).
+These runs cover shared binary reception. They exclude authenticated TLS
+setup, Ping storms, control latency and book publication.
+
 ### WebSocket neighbor interference
 
 [pipeline_neighbors](../../tests/pipeline_neighbors.rs) checks per-stream order
